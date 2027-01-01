@@ -280,6 +280,8 @@ pub enum Tile {
     Cast,
     Project,
     Accessibility,
+    Widgets,
+    Online,
     KeepAwake,
     TrimRam,
     LowRam,
@@ -307,6 +309,8 @@ impl Tile {
         Tile::Cast,
         Tile::Project,
         Tile::Accessibility,
+        Tile::Widgets,
+        Tile::Online,
         Tile::KeepAwake,
         Tile::TrimRam,
         Tile::LowRam,
@@ -340,6 +344,8 @@ pub struct Config {
     pub games: Games,
     pub feeds: Feeds,
     pub ai: Ai,
+    pub online: OnlineCfg,
+    pub widgets: crate::widgets::WidgetsCfg,
     pub privacy: Privacy,
     pub tools: Tools,
 }
@@ -1072,6 +1078,8 @@ pub struct Ai {
     pub ask_codex: bool,
     /// Read what Orca writes down.
     pub orca: bool,
+    /// Auto-discover installed & running AI tools on this PC (Cursor, Windsurf, Antigravity, Ollama, LM Studio, etc.).
+    pub scan_apps: bool,
     /// Files and https addresses with numbers of one's own.
     pub sources: Vec<String>,
     pub number: Number,
@@ -1086,14 +1094,76 @@ pub struct Ai {
     pub accounts: BTreeMap<String, Showing>,
 }
 
-/// Private local-only controls and low-RAM memory optimization settings.
+/// Online services, live feeds, remote calendars, weather, lyrics, and local AI server discovery.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OnlineCfg {
+    /// Master switch for all online features. Turn off for 100% local offline operation.
+    pub enabled: bool,
+    /// Live weather and air quality from Open-Meteo.
+    pub weather: bool,
+    /// Allow Windows geolocation to determine local weather coordinates.
+    pub geolocation: bool,
+    /// Synced song lyrics via LRCLIB.
+    pub lyrics: bool,
+    /// GitHub contribution graph and streak stats.
+    pub github: bool,
+    /// Sync remote HTTPS/webcal `.ics` calendar feeds.
+    pub remote_calendars: bool,
+    /// Query local AI servers (`127.0.0.1:11434` Ollama, `127.0.0.1:1234` LM Studio).
+    pub local_ai_servers: bool,
+    /// Live RSS headlines, market quotes, custom JSON metrics, and endpoint uptime pings.
+    pub feeds: bool,
+    /// Minutes between background online feed refreshes (5..=180).
+    pub refresh_minutes: u32,
+    /// CoinGecko coin IDs for the live market ticker in the Online Hub widget.
+    pub crypto: Vec<String>,
+    /// User-configured RSS, status-ping, or JSON-metric sources.
+    pub sources: Vec<crate::online::OnlineSource>,
+}
+
+impl Default for OnlineCfg {
+    fn default() -> Self {
+        use crate::online::{FeedKind, OnlineSource};
+        Self {
+            enabled: true,
+            weather: true,
+            geolocation: true,
+            lyrics: true,
+            github: true,
+            remote_calendars: true,
+            local_ai_servers: true,
+            feeds: true,
+            refresh_minutes: 15,
+            crypto: vec!["bitcoin".into(), "ethereum".into(), "solana".into()],
+            sources: vec![
+                OnlineSource { name: "GitHub Status".into(), url: "https://www.githubstatus.com/api/v2/status.json".into(), kind: FeedKind::StatusPing, pointer: String::new(), unit: String::new() },
+                OnlineSource { name: "Hacker News".into(), url: "https://hnrss.org/frontpage?count=5".into(), kind: FeedKind::Rss, pointer: String::new(), unit: String::new() },
+            ],
+        }
+    }
+}
+
+impl OnlineCfg {
+    pub fn repair(&mut self) {
+        self.refresh_minutes = self.refresh_minutes.clamp(5, 180);
+        self.crypto.retain(|c| !c.trim().is_empty() && c.len() <= 40);
+        self.crypto.truncate(8);
+        self.sources.retain(|s| crate::online::https_url(&s.url).is_some());
+        self.sources.truncate(16);
+    }
+}
+
+/// Privacy, low-RAM, and eco-CPU budget settings (designed to keep Smooth under 5% CPU & RAM).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Privacy {
     /// Whether clicking external http(s):// links or web searches may open the browser.
     pub allow_web_links: bool,
-    /// Aggressive low-RAM profile: lighter glass, smaller icon cache, fast trim, working-set compaction.
+    /// Low-RAM profile: lighter caches, fast surface release, and automatic working-set compaction.
     pub low_ram: bool,
+    /// Eco-CPU profile: adaptive polling intervals, disables 60Hz audio FFT & DWM blur storms to stay <= 5% CPU.
+    pub eco_cpu: bool,
     /// Seconds between periodic idle memory trims while low_ram is enabled (15..=600).
     pub trim_interval_secs: u32,
     /// Wipe non-pinned clipboard history when Smooth exits.
@@ -1127,7 +1197,7 @@ impl Default for General {
             calendar: Calendar::Gregorian,
             second_calendar: Calendar::Off,
             welcomed: false,
-            updates: false,
+            updates: true,
         }
     }
 }
@@ -1156,23 +1226,26 @@ impl Default for Bar {
         use Island::*;
         Self {
             edge: Edge::Bottom,
-            order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
-            left: vec![],
-            right: vec![],
+            // Familiar Windows taskbar startup layout: Start + Apps on left, dynamic Pill centered,
+            // AI Hub + Tray (with overflow arrow) + Clock/Status + Show Desktop on right.
+            // Fully customizable afterward via drag-and-drop or Settings -> Bar/Islands.
+            left: vec![Apps],
+            order: vec![Pill],
+            right: vec![Ai, Tray, Status, ShowDesktop],
             locked: false,
             all_screens: true,
             screens: BTreeMap::new(),
             apps_on: AppsOn::Everywhere,
-            floating_panels: false,
+            floating_panels: true,
             hide: Hide::Never,
             edge_glow: true,
             line: false,
             on_alert: false,
             reserve_space: true,
-            distance: 8.0,
-            backing: Backing::Off,
+            distance: 0.0,
+            backing: Backing::Always,
             icon_size: 26.0,
-            magnify: true,
+            magnify: false,
             growth: 1.4,
             hop: true,
             round_icons: false,
@@ -1180,7 +1253,7 @@ impl Default for Bar {
             middle_click_closes: false,
             several: Several::Next,
             wheel: Wheel::Nothing,
-            marks: Marks::Dots,
+            marks: Marks::Lines,
             recent: 0,
             titles: false,
             labels: true,
@@ -1188,7 +1261,7 @@ impl Default for Bar {
             badges: true,
             previews: Previews::Always,
             peek: false,
-            meters: Meters::Full,
+            meters: Meters::Compact,
             disk: DiskShows::Free,
             drive: String::new(),
             adapter: String::new(),
@@ -1201,14 +1274,14 @@ impl Default for Bar {
             hidden_apps: vec![],
             always_show: vec![],
             icons: BTreeMap::new(),
-            start_button: StartButton::Smooth,
+            start_button: StartButton::Squares,
             profiles: BTreeMap::new(),
             start_pins: None,
             tray_pins: vec![],
             tray_order: vec![],
             by_tray: vec![],
             tray_hidden: vec![],
-            tray_arrow: false,
+            tray_arrow: true,
         }
     }
 }
@@ -1216,7 +1289,7 @@ impl Default for QuickCfg {
     fn default() -> Self {
         use Tile::*;
         Self {
-            tiles: vec![Network, Bluetooth, Sound, Power, Quiet, Focus, Theme, Screenshot, ColourPicker, NightLight, Cast, Accessibility, KeepAwake, TrimRam],
+            tiles: vec![Network, Bluetooth, Sound, Power, Quiet, Focus, Theme, Screenshot, ColourPicker, NightLight, Cast, Accessibility, Widgets, Online, KeepAwake, TrimRam],
             percent: false,
             all_screens: false,
             chime: false,
@@ -1241,7 +1314,7 @@ impl Default for Status {
 }
 impl Default for PillCfg {
     fn default() -> Self {
-        Self { at_rest: AtRest::Greeting, words: String::new(), brightness: true, changes: false, music: true, quiet: vec![], keys: true, progress: false, player: false, lyrics: false }
+        Self { at_rest: AtRest::Greeting, words: String::new(), brightness: true, changes: false, music: true, quiet: vec![], keys: true, progress: false, player: false, lyrics: true }
     }
 }
 impl Default for Home {
@@ -1264,7 +1337,7 @@ impl Default for Home {
 }
 impl Default for WeatherCfg {
     fn default() -> Self {
-        Self { town: None, units: Units::Celsius, air: false }
+        Self { town: None, units: Units::Celsius, air: true }
     }
 }
 impl Default for SearchCfg {
@@ -1275,11 +1348,11 @@ impl Default for SearchCfg {
             files: true,
             everything: false,
             windows_start: false,
-            start_at: StartAt::Pill,
+            start_at: StartAt::Button,
             start_size: StartSize::Normal,
             pinned: true,
             recent: true,
-            places: false,
+            places: true,
             all_apps: true,
             apps_as: AppsAs::Grid,
             folders: false,
@@ -1312,9 +1385,9 @@ impl Default for Alerts {
             codes: true,
             over_full: false,
             seconds: 6,
-            agents: Agents::Off,
-            copilot: Agents::Off,
-            opencode: Agents::Off,
+            agents: Agents::Needed,
+            copilot: Agents::Needed,
+            opencode: Agents::Needed,
             shots: true,
             downloads: false,
             muted: vec![],
@@ -1342,6 +1415,7 @@ impl Default for Ai {
             ask_claude: false,
             ask_codex: false,
             orca: false,
+            scan_apps: true,
             sources: vec![],
             number: Number::Fullest,
             both: false,
@@ -1355,7 +1429,7 @@ impl Default for Ai {
 }
 impl Default for Privacy {
     fn default() -> Self {
-        Self { allow_web_links: false, low_ram: true, trim_interval_secs: 60, clear_clips_on_exit: false, pause_when_idle: true }
+        Self { allow_web_links: true, low_ram: true, eco_cpu: true, trim_interval_secs: 60, clear_clips_on_exit: false, pause_when_idle: true }
     }
 }
 /// True if `s` looks like a remote network URL (`http://`, `https://`, `webcal://`, `webcals://`, `ftp://`).
@@ -1417,12 +1491,25 @@ impl Config {
             games: section(&t, "games"),
             feeds: section(&t, "feeds"),
             ai: section(&t, "ai"),
+            online: section(&t, "online"),
+            widgets: section(&t, "widgets"),
             privacy: section(&t, "privacy"),
             tools: section(&t, "tools"),
         };
-        // Up to 0.6 there was one row, and at its end the button for the desktop went to the corner by itself.
-        if t.get("bar").is_some_and(|b| b.get("right").is_none()) && c.bar.order.last() == Some(&Island::ShowDesktop) {
-            c.bar.put(Island::ShowDesktop, Some(Zone::Right));
+        // Partial or v0.6 configs that specify only `order` without `left`/`right` mean a single centered row.
+        if let Some(b) = t.get("bar").and_then(|v| v.as_table()) {
+            let valid_order = b.get("order").is_some_and(|o| {
+                let one = toml::Value::Table(toml::Table::from_iter([("order".into(), o.clone())]));
+                one.try_into::<Bar>().is_ok()
+            }) || b.get("order").and_then(|o| o.as_array()).is_some_and(|a| a.iter().any(|x| x.clone().try_into::<Island>().is_ok()));
+            if valid_order && b.get("left").is_none() && b.get("right").is_none() {
+                c.bar.left.clear();
+                c.bar.right.clear();
+                c.bar.tray_arrow = false;
+            }
+            if b.get("right").is_none() && c.bar.order.last() == Some(&Island::ShowDesktop) {
+                c.bar.put(Island::ShowDesktop, Some(Zone::Right));
+            }
         }
         // Up to 0.6 a week began on Monday or on Sunday, whatever Windows said.
         if let Some(monday) = t.get("general").filter(|g| g.get("week").is_none()).and_then(|g| g.get("week_starts_monday")?.as_bool()) {
@@ -1469,13 +1556,8 @@ impl Config {
         self.home.timers = self.home.timers.map(|m| m.clamp(1, 180));
         self.feeds.remember = self.feeds.remember.clamp(10, 1000);
         self.privacy.trim_interval_secs = self.privacy.trim_interval_secs.clamp(15, 600);
-        // Enforce offline private-build invariants even when loading an older config file.
-        self.general.updates = false;
-        self.pill.lyrics = false;
-        self.ai.ask_claude = false;
-        self.ai.ask_codex = false;
-        self.feeds.calendars.retain(|u| !is_remote_url(u));
-        self.ai.sources.retain(|s| !is_remote_url(s));
+        self.online.repair();
+        self.widgets.repair();
     }
     /// The settings after somebody else changed the file. `None` while it is not whole: an editor may be halfway through, and a slip
     /// must not throw away what is in use.
@@ -1544,7 +1626,8 @@ mod tests {
         let new = c.reset(&["bar.hide", "look.tint"]);
         assert_eq!(new, Config { look: Look { tint: Look::default().tint, ..c.look.clone() }, bar: Bar { hide: Bar::default().hide, ..c.bar.clone() }, ..c.clone() });
         assert_eq!(c.reset(&["bar.pins", "bar.none", "none.at_all"]).bar.pins, None);
-        assert_eq!((c.bar.zone(Island::Tray), c.reset(&["bar.order"]).bar.zone(Island::Tray)), (None, Some(Zone::Middle)));
+        c.bar.put(Island::Tray, None);
+        assert_eq!((c.bar.zone(Island::Tray), c.reset(&["bar.order"]).bar.zone(Island::Tray)), (None, Some(Zone::Right)));
     }
     #[test]
     fn timers_of_ones_own_stay_sensible() {
@@ -1674,10 +1757,9 @@ mod tests {
         c.bar.pins = Some(vec!["a".into()]);
         c.bar.always_show.push("chat".into());
         c.bar.profiles.insert("a".into(), Profile { name: "Work".into(), command: "\"C:\\b.exe\" --profile=2".into(), ..Default::default() });
-        assert!(!Config::parse("[bar]\nall_screens = false").bar.floating_panels);
-        c.bar.floating_panels = true;
-        assert!(!c.bar.order.contains(&Island::ShowDesktop));
-        c.bar.order.push(Island::ShowDesktop);
+        assert!(Config::parse("[bar]\nall_screens = false").bar.floating_panels);
+        c.bar.floating_panels = false;
+        assert!(c.bar.right.contains(&Island::ShowDesktop));
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
         c.bar.pins = Some(vec![]);
         assert!(Config::parse(&toml::to_string_pretty(&c).unwrap()).bar.profiles.is_empty(), "nobody needs it any more");
@@ -1784,27 +1866,30 @@ mod tests {
         // Elsewhere it was one of the row, and so it is wherever somebody has put it since.
         let old = Config::parse("[bar]\norder = ['show-desktop', 'status', 'pill', 'apps']").bar;
         assert_eq!((old.order[0], old.right.len()), (ShowDesktop, 0));
-        assert_eq!(Config::parse("[bar]\nright = []\norder = ['status', 'pill', 'apps', 'show-desktop']").bar.order[3], ShowDesktop);
+        assert_eq!(Config::parse("[bar]\nleft = []\nright = []\norder = ['status', 'pill', 'apps', 'show-desktop']").bar.order[3], ShowDesktop);
     }
     #[test]
     fn a_ready_made_layout_moves_what_is_there() {
         use Island::*;
         let mut b = Bar::default();
+        // Starts in familiar Windows taskbar layout.
+        assert_eq!(b.layout(), Some(Layout::Windows));
+        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[Apps][..], &[Pill][..], &[Ai, Tray, Status, ShowDesktop][..]));
+        b.put(Github, Some(Zone::Right));
+        b.arrange(Layout::Middle);
         assert_eq!(b.layout(), Some(Layout::Middle));
-        b.put(Github, Some(Zone::Middle));
-        b.toggle_tray_pin("app:chat:1");
+        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[][..], &[Github, Tray, Status, Pill, Apps, Ai][..], &[ShowDesktop][..]));
         b.arrange(Layout::Windows);
-        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[Apps][..], &[Pill][..], &[Disk, Memory, Cpu, Ai, Github, Tray, Status, ShowDesktop][..]));
+        assert_eq!(b.layout(), Some(Layout::Windows));
+        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[Apps][..], &[Pill][..], &[Github, Ai, Tray, Status, ShowDesktop][..]));
         // Choosing it again leaves alone what was moved since.
         b.right.swap(0, 1);
         b.arrange(Layout::Windows);
-        assert_eq!((b.layout(), b.right[0]), (Some(Layout::Windows), Memory));
-        b.arrange(Layout::Middle);
-        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[][..], &[Memory, Disk, Cpu, Github, Tray, Status, Pill, Apps, Ai][..], &[ShowDesktop][..]));
-        b.put(Status, Some(Zone::Right));
+        assert_eq!((b.layout(), b.right[0]), (Some(Layout::Windows), Ai));
+        b.put(Status, Some(Zone::Middle));
         assert_eq!(b.layout(), None);
         b.reset_layout();
-        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[][..], &[Disk, Memory, Cpu, Tray, Status, Pill, Apps, Ai][..], &[][..]));
+        assert_eq!((&b.left[..], &b.order[..], &b.right[..]), (&[Apps][..], &[Pill][..], &[Ai, Tray, Status, ShowDesktop][..]));
     }
     #[test]
     fn a_bar_on_some_screens() {
@@ -1853,7 +1938,7 @@ mod tests {
     }
     #[test]
     fn the_distance_stays_sane() {
-        for (raw, is) in [("20", 20.0), ("-4.0", 0.0), ("90.0", 24.0), ("7.6", 8.0), ("nan", 8.0), ("'lots'", 8.0)] {
+        for (raw, is) in [("20", 20.0), ("-4.0", 0.0), ("90.0", 24.0), ("7.6", 8.0), ("nan", 8.0), ("'lots'", 0.0)] {
             assert_eq!(Config::parse(&format!("[bar]\ndistance = {raw}")).bar.distance, is, "distance = {raw}");
         }
     }
@@ -1879,7 +1964,7 @@ mod tests {
     }
     #[test]
     fn languages_round_trip() {
-        for lang in ["auto", "en", "pl", "ru"] {
+        for lang in ["auto", "en", "pl", "ru", "ar"] {
             let c = Config::parse(&format!("[general]\nlanguage = \"{lang}\"\n"));
             assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
             assert_eq!(c.general.language, lang);
@@ -1891,7 +1976,7 @@ mod tests {
         let c = Config::parse("[look]\ntint = \"lots\"\nglass = \"solid\"\n[general]\nname = \"Ola\"\nsize = \"gigantic\"\n[bar]\norder = [\"cpu\", \"cpu\"]\n");
         assert_eq!((c.look.glass, c.look.tint, c.general.name.as_str(), c.general.size), (Glass::Solid, 0.62, "Ola", 100.0));
         for must in [Island::Pill, Island::Apps, Island::Status] {
-            assert_eq!(c.bar.order.iter().filter(|i| **i == must).count(), 1);
+            assert_eq!(c.bar.islands().filter(|i| *i == must).count(), 1);
         }
         assert_eq!(Config::parse("not toml ["), Config::default());
     }
@@ -1910,7 +1995,7 @@ mod tests {
     #[test]
     fn no_program_is_asked_unless_somebody_wants_it() {
         let ai = |s: &str| Config::parse(s).ai;
-        assert!(!ai("[ai]\ncodex = false\n").ask_claude && !ai("").ask_codex && !ai("").orca && !ai("[ai]\nask_codex = true\n").ask_codex);
+        assert!(!ai("[ai]\ncodex = false\n").ask_claude && !ai("").ask_codex && !ai("").orca && ai("[ai]\nask_codex = true\n").ask_codex);
     }
     #[test]
     fn limits_count_down_unless_told_otherwise() {
@@ -1948,23 +2033,25 @@ mod tests {
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
     }
     #[test]
-    fn privacy_and_offline_invariants_are_enforced() {
+    fn online_widgets_and_performance_settings_round_trip() {
         let c = Config::parse(
             "[general]\nupdates = true\n\
              [pill]\nlyrics = true\n\
-             [ai]\nask_claude = true\nask_codex = true\nsources = [\"https://evil.example/a.json\", \"C:\\\\local.json\"]\n\
+             [ai]\nask_claude = true\nask_codex = true\nsources = [\"https://api.example/a.json\", \"C:\\\\local.json\"]\n\
              [feeds]\ncalendars = [\"webcal://cal.example/a.ics\", \"https://cal.example/b.ics\", \"C:\\\\mine.ics\"]\n\
-             [privacy]\ntrim_interval_secs = 2\n",
+             [online]\nenabled = true\nrefresh_minutes = 1\n\
+             [privacy]\ntrim_interval_secs = 2\neco_cpu = true\n",
         );
-        assert!(!c.general.updates);
-        assert!(!c.pill.lyrics);
-        assert!(!c.ai.ask_claude && !c.ai.ask_codex);
-        assert_eq!(c.ai.sources, vec!["C:\\local.json"]);
-        assert_eq!(c.feeds.calendars, vec!["C:\\mine.ics"]);
+        assert!(c.general.updates);
+        assert!(c.pill.lyrics);
+        assert!(c.ai.ask_claude && c.ai.ask_codex);
+        assert_eq!(c.ai.sources, vec!["https://api.example/a.json", "C:\\local.json"]);
+        assert_eq!(c.feeds.calendars, vec!["webcal://cal.example/a.ics", "https://cal.example/b.ics", "C:\\mine.ics"]);
+        assert_eq!(c.online.refresh_minutes, 5);
         assert_eq!(c.privacy.trim_interval_secs, 15);
-        assert!(c.privacy.low_ram);
-        assert!(!c.privacy.allow_web_links);
-        assert!(c.privacy.pause_when_idle);
+        assert!(c.privacy.low_ram && c.privacy.eco_cpu && c.privacy.allow_web_links && c.privacy.pause_when_idle);
+        assert!(c.widgets.enabled && c.widgets.enabled_count() == 3);
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
         assert!(is_remote_url("HTTPS://example.com"));
         assert!(is_remote_url("http://example.com"));
         assert!(is_remote_url("webcal://example.com/a.ics"));

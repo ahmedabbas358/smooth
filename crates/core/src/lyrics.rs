@@ -1,4 +1,5 @@
 //! The words of a song and when each line of them is sung.
+use crate::search::encode;
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -47,7 +48,6 @@ pub fn parse(lrc: &str) -> Vec<Line> {
 }
 
 /// The title without what shops and video sites add to it.
-#[cfg(test)]
 fn plain(title: &str) -> String {
     const WORDS: [&str; 8] = ["feat", "featuring", "ft", "audio", "áudio", "explicit", "4k", "hd"];
     const BEGINNINGS: [&str; 7] = ["official", "video", "vídeo", "clipe", "lyric", "remaster", "visuali"];
@@ -69,9 +69,17 @@ fn plain(title: &str) -> String {
         t
     }
 }
-/// External lyrics lookups (lrclib.net) are disabled in this private offline build.
-pub fn address(_title: &str, _artist: &str, _duration: f64) -> Option<String> {
-    None
+/// Where to ask for a song; `None` for what is hardly one.
+pub fn address(title: &str, artist: &str, duration: f64) -> Option<String> {
+    let artist = artist.trim().trim_end_matches(" - Topic").trim_end_matches("VEVO").trim();
+    if title.trim().is_empty() || artist.is_empty() || duration > 0.0 && !(40.0..1200.0).contains(&duration) {
+        return None;
+    }
+    // Video sites put the artist in front, and some channels leave out the spaces of the name. This goes before
+    // anything else is cut away: "Video Games" behind it is the song.
+    let name = |s: &str| s.split_whitespace().collect::<String>().to_lowercase();
+    let (artist, title) = title.split_once(" - ").filter(|(a, _)| name(a) == name(artist)).unwrap_or((artist, title));
+    Some(format!("https://lrclib.net/api/search?track_name={}&artist_name={}", encode(&plain(title)), encode(artist.trim())))
 }
 /// The recordings in an answer that say when each line is sung.
 pub fn songs(json: &str) -> Vec<Song> {
@@ -117,9 +125,9 @@ mod tests {
         ] {
             assert_eq!(plain(title), want);
         }
-        assert_eq!(address("Band - A Song (Official Audio)", "Band - Topic", 200.0), None);
-        assert_eq!(address("A Band - Video Games (Official Video)", "A Band", 200.0), None);
-        assert_eq!(address("A Band - Song", "ABandVEVO", 200.0), None);
+        assert_eq!(address("Band - A Song (Official Audio)", "Band - Topic", 200.0).unwrap(), "https://lrclib.net/api/search?track_name=A%20Song&artist_name=Band");
+        assert_eq!(address("A Band - Video Games (Official Video)", "A Band", 200.0).unwrap(), "https://lrclib.net/api/search?track_name=Video%20Games&artist_name=A%20Band");
+        assert_eq!(address("A Band - Song", "ABandVEVO", 200.0).unwrap(), "https://lrclib.net/api/search?track_name=Song&artist_name=A%20Band");
         assert_eq!((address("Talk", "", 200.0), address("Talk", "Channel", 5000.0), address(" ", "x", 200.0)), (None, None, None));
     }
     #[test]

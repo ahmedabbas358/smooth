@@ -65,6 +65,16 @@ fn brings_nothing(a: &Act) -> bool {
             | Act::TrimMemory
             | Act::KeepAwake
             | Act::Keyboard(_)
+            | Act::WidgetPreset(_)
+            | Act::WidgetToggle(_)
+            | Act::WidgetPinTop(_)
+            | Act::WidgetLock(_)
+            | Act::WidgetCycleSize(_)
+            | Act::WidgetOpacity(..)
+            | Act::WidgetHide(_)
+            | Act::WidgetRefresh(_)
+            | Act::RefreshAiApps
+            | Act::RefreshOnline
     )
 }
 
@@ -708,7 +718,13 @@ impl App {
                 self.set_field(None);
                 self.set(|c| c.weather.town = Some(t));
             }
-            Act::Here => self.say(tr("Offline mode"), tr("Location lookup is disabled")),
+            Act::Here => {
+                if self.st.cfg.online.enabled && self.st.cfg.online.geolocation {
+                    jobs::here(&self.link);
+                } else {
+                    self.say(tr("Online mode"), tr("Enable Online mode and Geolocation in Settings → Online & feeds"));
+                }
+            }
             Act::Set(f) => self.set(|c| f(c)),
             Act::Autostart(on) => {
                 if let Err(e) = crate::install::set_autostart(on) {
@@ -752,7 +768,16 @@ impl App {
                 self.st.claude_ready = crate::install::claude_ready();
                 self.dirty |= topic::VIEW | topic::LIMITS;
             }
-            Act::LookForUpdate | Act::Update => self.say(tr("Offline mode"), tr("Updates are disabled in this private build")),
+            Act::LookForUpdate => self.look_for_update(),
+            Act::Update => {
+                if !self.st.cfg.online.enabled {
+                    self.say(tr("Online mode"), tr("Enable Online mode in Settings → Online & feeds"));
+                } else if let Some(r) = self.st.update.newer().cloned() {
+                    self.st.update.stage = Stage::Fetching(0.0);
+                    self.dirty |= topic::UPDATE;
+                    crate::update::fetch(&self.link, r, self.run.trial);
+                }
+            }
             Act::ColorPicker => {
                 self.close(false);
                 crate::pick::colour(&self.link);
@@ -762,6 +787,100 @@ impl App {
                 let on = smooth_platform::power::keep_awake(!smooth_platform::power::is_awake());
                 self.dirty |= topic::POWER;
                 self.say(tr("Keep awake"), if on { tr("Screen and PC will stay awake") } else { tr("Normal sleep restored") });
+            }
+            Act::WidgetPreset(preset) => {
+                self.set(|c| c.widgets.apply_preset(preset));
+            }
+            Act::WidgetToggle(kind) => {
+                self.set(|c| {
+                    c.widgets.toggle_kind(kind);
+                });
+            }
+            Act::WidgetPinTop(id) => {
+                self.set(|c| {
+                    if let Some(w) = c.widgets.widget_mut(&id) {
+                        w.layer = match w.layer {
+                            smooth_core::widgets::WidgetLayer::Desktop => smooth_core::widgets::WidgetLayer::Top,
+                            smooth_core::widgets::WidgetLayer::Top => smooth_core::widgets::WidgetLayer::Desktop,
+                        };
+                    }
+                });
+            }
+            Act::WidgetLock(id) => {
+                self.set(|c| {
+                    if let Some(w) = c.widgets.widget_mut(&id) {
+                        w.locked ^= true;
+                    }
+                });
+            }
+            Act::WidgetCycleSize(id) => {
+                self.set(|c| {
+                    if let Some(w) = c.widgets.widget_mut(&id) {
+                        w.size = w.size.next();
+                        w.w = 0.0;
+                        w.h = 0.0;
+                    }
+                });
+            }
+            Act::WidgetOpacity(id, alpha) => {
+                self.set(|c| {
+                    if let Some(w) = c.widgets.widget_mut(&id) {
+                        w.opacity = alpha.clamp(0.30, 1.0);
+                    }
+                });
+            }
+            Act::WidgetHide(id) => {
+                self.set(|c| {
+                    if let Some(w) = c.widgets.widget_mut(&id) {
+                        w.enabled = false;
+                    }
+                });
+            }
+            Act::WidgetRefresh(id) => {
+                let kind = self.st.cfg.widgets.widget(&id).map(|w| w.kind);
+                match kind {
+                    Some(smooth_core::widgets::WidgetKind::AiHub) => {
+                        self.later(Tick::Limits, 0);
+                        self.later(Tick::AiApps, 0);
+                    }
+                    Some(smooth_core::widgets::WidgetKind::Weather) => self.later(Tick::Weather, 0),
+                    Some(smooth_core::widgets::WidgetKind::Online) => {
+                        self.later(Tick::Online, 0);
+                        self.later(Tick::Github, 0);
+                    }
+                    Some(smooth_core::widgets::WidgetKind::System) => self.later(Tick::Stats, 0),
+                    _ => self.dirty |= topic::ALL,
+                }
+            }
+            Act::RefreshAiApps => {
+                self.later(Tick::Limits, 0);
+                self.later(Tick::AiApps, 0);
+            }
+            Act::RefreshOnline => {
+                self.later(Tick::Online, 0);
+                self.later(Tick::Weather, 0);
+                self.later(Tick::Github, 0);
+            }
+            Act::LaunchAi(id) => {
+                let found = self.st.merged_ai_apps().into_iter().find(|a| a.id == id);
+                if let Some(app) = found {
+                    if !app.exe.is_empty() {
+                        if self.st.apps.iter().any(|a| a.id == app.exe) {
+                            self.launch(app.exe, false);
+                        } else {
+                            self.expect();
+                            self.close(false);
+                            let exe = app.exe;
+                            util::thread("launch-ai", move || {
+                                util::open(&exe);
+                            });
+                        }
+                    } else if let Some(installed) = self.st.apps.iter().find(|a| a.name.to_lowercase().contains(&app.name.to_lowercase())).map(|a| a.id.clone()) {
+                        self.launch(installed, false);
+                    } else {
+                        self.say(&app.name, tr("Not installed on this PC"));
+                    }
+                }
             }
             Act::Quit => self.quit(),
             Act::RestartExplorer => util::thread("explorer", || {
@@ -1086,7 +1205,28 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
-            Field::Name | Field::Words | Field::Engine | Field::Github => self.set_field(None),
+            Field::OnlineSource => {
+                let from = text.trim().trim_matches('"').to_string();
+                if let Some(url) = smooth_core::online::https_url(&from) {
+                    let lower = url.to_ascii_lowercase();
+                    let kind = if lower.contains("rss") || lower.contains("feed") || lower.contains("atom") || lower.ends_with(".xml") {
+                        smooth_core::online::FeedKind::Rss
+                    } else {
+                        smooth_core::online::FeedKind::StatusPing
+                    };
+                    let host = url.trim_start_matches("https://").split('/').next().unwrap_or("Source").trim_start_matches("www.").to_string();
+                    clear(self);
+                    self.set_field(None);
+                    self.set(|c| {
+                        if !c.online.sources.iter().any(|s| s.url == url) {
+                            c.online.sources.push(smooth_core::online::OnlineSource { name: host, kind, url, pointer: String::new(), unit: String::new() });
+                        }
+                    });
+                } else if !from.is_empty() {
+                    self.say(tr("Only addresses that start with https:// work"), "");
+                }
+            }
+            Field::Name | Field::Words | Field::Engine | Field::Github | Field::WidgetNote => self.set_field(None),
         }
     }
     /// Fields that hold a setting take effect when they are left.
@@ -1108,6 +1248,14 @@ impl App {
             Field::Github => {
                 let name = feeds::github_user(&t).to_string();
                 self.set(|c| c.feeds.github = name)
+            }
+            Field::WidgetNote => {
+                let raw = self.st.draft(f).to_string();
+                self.set(|c| {
+                    if let Some(w) = c.widgets.items.iter_mut().find(|w| w.kind == smooth_core::widgets::WidgetKind::Notes) {
+                        w.note = raw;
+                    }
+                });
             }
             _ => {}
         }

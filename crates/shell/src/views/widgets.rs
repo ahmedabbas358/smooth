@@ -43,7 +43,10 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Gpu => (340.0, (PAD * 2.0 + 30.0 + 92.0 + CARD + st.stats.gpus.len().saturating_sub(1) as f32 * LINE + 34.0 + TOP as f32 * 38.0).min(max)),
             Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0),
             Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
-            Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) }).min(max)),
+            Island::Ai => {
+                let h = ai_content_height(st);
+                (424.0, (PAD * 2.0 + 34.0 + if h <= 0.0 { 210.0 } else { h }).min(max))
+            }
             Island::Github => (400.0, 260.0),
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
             Island::Wallpaper => (440.0, 460.0f32.min(max)),
@@ -95,7 +98,9 @@ pub fn draw(ui: &mut Ui, w: &What) {
             let s = &st.stats;
             meter_title(ui, &mut a, tr("Memory"), &format!("{} / {}", bytes(s.mem_used), bytes(s.mem_total)));
             big(ui, &mut a, part(s.mem_used, s.mem_total), tr("in use"));
-            let own_bytes = smooth_platform::util::memory_bytes();
+            let own_bytes = if st.own_ram_bytes > 0 { st.own_ram_bytes } else { smooth_platform::util::memory_bytes() };
+            let ram_pct = smooth_core::memory::ram_percent(own_bytes, st.total_ram_bytes.max(s.mem_total));
+            let ok = smooth_core::memory::within_budget(st.own_cpu, ram_pct);
             let row = a.cut_top(40.0).inset(0.0, 3.0);
             ui.plate(row, 11.0, c.card);
             let mut inner = row.inset(12.0, 0.0);
@@ -103,8 +108,12 @@ pub fn draw(ui: &mut Ui, w: &What) {
             let btn_w = ui.p.measure(btn_label, 12.0, 600) + 22.0;
             ui.button(inner.cut_right(btn_w).center(btn_w, 26.0), None, btn_label, Kind::Quiet, Act::TrimMemory);
             inner.cut_right(6.0);
-            let own_text = if own_bytes > 0 { format!("{}: {}", smooth_core::APP, smooth_core::memory::format_mb(own_bytes)) } else { smooth_core::APP.into() };
-            ui.text(&own_text, inner, 12.5, 600, c.accent);
+            let own_text = if own_bytes > 0 {
+                format!("{}: {} · CPU {}", smooth_core::APP, smooth_core::memory::format_mb(own_bytes), smooth_core::memory::format_cpu(st.own_cpu))
+            } else {
+                smooth_core::APP.into()
+            };
+            ui.text(&own_text, inner, 12.0, 600, if ok { c.good } else { c.warn });
             a.cut_top(6.0);
             top(ui, a, By::Memory);
         }
@@ -440,22 +449,40 @@ fn plans_height(st: &State) -> f32 {
     all.iter().sum::<f32>() + GAP * all.len().saturating_sub(1) as f32
 }
 
+fn ai_tools_height(st: &State) -> f32 {
+    let apps = st.merged_ai_apps();
+    if apps.is_empty() {
+        0.0
+    } else {
+        26.0 + apps.len() as f32 * 60.0
+    }
+}
+fn ai_content_height(st: &State) -> f32 {
+    let ph = plans_height(st);
+    let th = ai_tools_height(st);
+    ph + if ph > 0.0 && th > 0.0 { GAP } else { 0.0 } + th
+}
+
 fn limits(ui: &mut Ui, mut a: Rect) {
     let st = ui.st;
     let gear = rect(a.right() - 26.0, a.y - 3.0, 30.0, 30.0);
+    let refresh = rect(gear.x - 32.0, gear.y, 30.0, 30.0);
     let what = if st.cfg.ai.count == Count::Left { tr("what is left") } else { tr("what is used") };
-    let w = ui.p.measure(tr("AI limits"), 15.0, 600) + 9.0;
-    ui.text(what, rect(a.x + w, a.y + 1.0, a.w - w - 30.0, 24.0), 12.5, 400, ui.c.faint);
-    title(ui, &mut a, tr("AI limits"), "");
+    let heading = tr("AI Hub");
+    let w = ui.p.measure(heading, 15.0, 600) + 9.0;
+    ui.text(what, rect(a.x + w, a.y + 1.0, (a.w - w - 66.0).max(0.0), 24.0), 12.5, 400, ui.c.faint);
+    title(ui, &mut a, heading, "");
+    ui.icon_button(refresh, g::REFRESH, tr("Refresh"), Act::RefreshAiApps);
     ui.icon_button(gear, g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::Ai)));
     a.cut_top(4.0);
-    if plans(st).next().is_none() {
+    let total_h = ai_content_height(st);
+    if total_h <= 0.0 {
         let foot = a.cut_bottom(36.0);
-        ui.empty(a, g::BOLT, tr("No numbers yet"), tr("Choose where they should come from"));
+        ui.empty(a, g::BOLT, tr("No AI tools or limits yet"), tr("Choose where they should come from"));
         ui.button(foot, None, tr("Choose sources"), Kind::Normal, Act::Open(What::Settings(Page::Ai)));
         return;
     }
-    ui.out.body = Some((a, plans_height(st)));
+    ui.out.body = Some((a, total_h));
 }
 /// The card of a service, with its icon. What is left of its first line, and what is below.
 fn service(ui: &mut Ui, r: Rect, maker: &str) -> (Rect, Rect) {
@@ -763,20 +790,74 @@ pub fn body(ui: &mut Ui, w: &What) {
     let st = ui.st;
     let mut a = ui.p.area();
     if *w == What::Widget(Island::Ai) {
-        if st.cfg.ai.grouped {
-            for g in groups(st) {
-                group(ui, a.cut_top(group_height(&g)), &g);
+        let had_plans = plans_height(st) > 0.0;
+        if had_plans {
+            if st.cfg.ai.grouped {
+                for g in groups(st) {
+                    group(ui, a.cut_top(group_height(&g)), &g);
+                    a.cut_top(GAP);
+                }
+            } else {
+                let all: Vec<_> = plans(st).cloned().collect();
+                let now = utc(st);
+                for (i, p) in all.iter().enumerate() {
+                    if i > 0 {
+                        a.cut_top(GAP);
+                    }
+                    plan(ui, a.cut_top(plan_height(p, now)), p);
+                }
                 a.cut_top(GAP);
             }
-            return;
         }
-        let all: Vec<_> = plans(st).cloned().collect();
-        let now = utc(st);
-        for (i, p) in all.iter().enumerate() {
-            if i > 0 {
-                a.cut_top(GAP);
+        let apps = st.merged_ai_apps();
+        if !apps.is_empty() {
+            let c = ui.c;
+            ui.text(tr("Detected AI tools on this PC"), a.cut_top(24.0), 12.0, 600, c.dim);
+            a.cut_top(2.0);
+            for app in apps {
+                let r = a.cut_top(54.0);
+                a.cut_top(6.0);
+                ui.plate(r, 12.0, c.card);
+                let mut inner = r.inset(12.0, 7.0);
+                let mut top_row = inner.cut_top(20.0);
+                let dot_r = top_row.cut_left(12.0);
+                ui.p.circle(
+                    dot_r.cx(),
+                    dot_r.cy(),
+                    4.0,
+                    if app.running {
+                        c.good
+                    } else if app.installed {
+                        c.accent
+                    } else {
+                        c.faint
+                    },
+                );
+                top_row.cut_left(4.0);
+                let badge = if app.waiting_agents > 0 {
+                    format!("{} {}", app.waiting_agents, tr("waiting"))
+                } else if app.active_agents > 0 {
+                    format!("{} {}", app.active_agents, tr("active"))
+                } else if app.running {
+                    tr("Running").to_string()
+                } else if !app.models.is_empty() {
+                    format!("{} {}", app.models.len(), tr("models"))
+                } else {
+                    tr(app.kind.label()).to_string()
+                };
+                let bw = ui.p.measure(&badge, 11.0, 600) + 8.0;
+                ui.right(&badge, top_row.cut_right(bw), 11.0, 600, if app.running { c.good } else { c.dim });
+                ui.text(&app.name, top_row, 13.0, 600, c.text);
+                let sub = if !app.models.is_empty() {
+                    app.models.iter().take(2).cloned().collect::<Vec<_>>().join(" · ")
+                } else if !app.status.is_empty() {
+                    app.status.clone()
+                } else {
+                    app.features.iter().take(3).copied().collect::<Vec<_>>().join(" · ")
+                };
+                ui.text(&sub, inner, 11.5, 400, c.dim);
+                ui.spot(r, &app.name, 12.0, Act::LaunchAi(app.id));
             }
-            plan(ui, a.cut_top(plan_height(p, now)), p);
         }
         return;
     }

@@ -536,6 +536,36 @@ pub fn pair(x: i32, y: i32, w: i32, h: i32) -> Result<(isize, isize)> {
         Ok((id(show), id(input)))
     }
 }
+/// A pair of windows for persistent desktop widgets on one monitor and Z-order layer.
+/// When `topmost` is false, both windows are pinned cleanly at the bottom of the normal Z-order
+/// so they stay on the desktop behind application windows without appearing in Alt+Tab or Win+Tab.
+pub fn desk_pair(x: i32, y: i32, w: i32, h: i32, topmost: bool) -> Result<(isize, isize)> {
+    unsafe {
+        let hi = GetModuleHandleW(None)?;
+        let mut common = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+        if topmost {
+            common |= WS_EX_TOPMOST;
+        }
+        let show = CreateWindowExW(common | WS_EX_TRANSPARENT | WS_EX_LAYERED, CLASS, w!(""), WS_POPUP, x, y, w, h, None, None, Some(hi.into()), None)?;
+        if !smooth_platform::util::see_behind(id(show)) {
+            let _ = SetLayeredWindowAttributes(show, COLORREF(0), 255, LWA_ALPHA);
+        }
+        let input = CreateWindowExW(common, CLASS, w!("SmoothWidgets"), WS_POPUP, x, y, 1, 1, None, None, Some(hi.into()), None).inspect_err(|_| destroy(id(show)))?;
+        SetWindowRgn(input, Some(CreateRectRgn(0, 0, 0, 0)), false);
+        for h in [show, input] {
+            let _ = SetPropW(h, w!("NonRudeHWND"), Some(HANDLE(1 as _)));
+            let on = BOOL(1);
+            use windows::Win32::Graphics::Dwm::*;
+            let _ = DwmSetWindowAttribute(h, DWMWA_USE_HOSTBACKDROPBRUSH, &on as *const _ as _, 4);
+            let _ = DwmSetWindowAttribute(h, DWMWA_EXCLUDED_FROM_PEEK, &on as *const _ as _, 4);
+        }
+        if !topmost {
+            smooth_platform::wins::desktop_pin(id(show), false);
+            smooth_platform::wins::desktop_pin(id(input), false);
+        }
+        Ok((id(show), id(input)))
+    }
+}
 fn takes_front(h: HWND) -> bool {
     unsafe { GetWindowLongW(h, GWL_EXSTYLE) as u32 & WS_EX_NOACTIVATE.0 == 0 }
 }

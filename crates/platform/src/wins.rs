@@ -639,23 +639,63 @@ fn above(h: isize, other: isize) -> bool {
     // The order can change while we walk through it.
     std::iter::successors(Some(hwnd(h)), next).skip(1).take(1000).any(|w| id(w) == other)
 }
+/// Whether `h` currently exists and has the `WS_VISIBLE` bit set (hidden reused popups return false).
+pub fn visible(h: isize) -> bool {
+    h != 0 && unsafe { IsWindow(Some(hwnd(h))).as_bool() && IsWindowVisible(hwnd(h)).as_bool() }
+}
+/// Whether `h` currently holds `WS_EX_TOPMOST`.
+pub fn is_topmost(h: isize) -> bool {
+    h != 0 && WINDOW_EX_STYLE(unsafe { GetWindowLongW(hwnd(h), GWL_EXSTYLE) } as u32).contains(WS_EX_TOPMOST)
+}
+/// Place a desktop widget window either cleanly on the desktop (`HWND_BOTTOM`, non-topmost)
+/// or pinned above regular windows (`HWND_TOPMOST`) without ever stealing focus.
+pub fn desktop_pin(h: isize, on_top: bool) {
+    if h == 0 {
+        return;
+    }
+    unsafe {
+        let after = if on_top { HWND_TOPMOST } else { HWND_BOTTOM };
+        let _ = SetWindowPos(hwnd(h), Some(after), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+    }
+}
+
 /// The monitors filled with the picture of a smaller game. Lossless Scaling shows it in a window like those of the overlays that
 /// `fullscreen` leaves out, and nothing but the name of the program tells them apart.
+/// Walks only the topmost HWND band (typically < 10 windows) instead of enumerating every window on the system.
 pub fn scaled() -> Vec<isize> {
-    let on = |w: HWND| unsafe {
-        let ex = WINDOW_EX_STYLE(GetWindowLongW(w, GWL_EXSTYLE) as u32);
-        // What takes longer comes last. Few windows are above all others, and hardly one of them is as large as this.
-        if !ex.contains(WS_EX_TOPMOST) || !IsWindowVisible(w).as_bool() || cloaked(w) {
-            return None;
+    let mut out = Vec::new();
+    let mut cur = unsafe { GetTopWindow(None) }.ok();
+    let mut steps = 0usize;
+    while let Some(w) = cur {
+        steps += 1;
+        if steps > 128 {
+            break;
         }
-        let mut r = RECT::default();
-        GetWindowRect(w, &mut r).ok()?;
-        let m = MonitorFromWindow(w, MONITOR_DEFAULTTONULL);
-        let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-        let there = GetMonitorInfoW(m, &mut i).as_bool() && is_fullscreen_window(&class(w), WINDOW_STYLE(GetWindowLongW(w, GWL_STYLE) as u32), IsZoomed(w).as_bool(), r, i.rcMonitor, || false);
-        (there && process_path(pid(w)).is_some_and(|exe| is_scaler(&exe))).then_some(m.0 as isize)
-    };
-    all().into_iter().filter_map(on).collect()
+        let ex = WINDOW_EX_STYLE(unsafe { GetWindowLongW(w, GWL_EXSTYLE) } as u32);
+        // All topmost windows sit at the head of the Z-order list; once we leave the topmost band we are done.
+        if !ex.contains(WS_EX_TOPMOST) {
+            break;
+        }
+        unsafe {
+            if IsWindowVisible(w).as_bool() && !cloaked(w) {
+                let mut r = RECT::default();
+                if GetWindowRect(w, &mut r).is_ok() {
+                    let m = MonitorFromWindow(w, MONITOR_DEFAULTTONULL);
+                    let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+                    let there =
+                        GetMonitorInfoW(m, &mut i).as_bool() && is_fullscreen_window(&class(w), WINDOW_STYLE(GetWindowLongW(w, GWL_STYLE) as u32), IsZoomed(w).as_bool(), r, i.rcMonitor, || false);
+                    if there && process_path(pid(w)).is_some_and(|exe| is_scaler(&exe)) {
+                        let id = m.0 as isize;
+                        if !out.contains(&id) {
+                            out.push(id);
+                        }
+                    }
+                }
+            }
+            cur = GetWindow(w, GW_HWNDNEXT).ok();
+        }
+    }
+    out
 }
 fn is_scaler(exe: &str) -> bool {
     file_stem(exe).eq_ignore_ascii_case("LosslessScaling")

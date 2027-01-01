@@ -3,6 +3,25 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.8.0
+
+### New
+
+- **Professional Desktop Widgets (`Settings → Desktop widgets`)**: Persistent glass desktop cards for **Clock & World Time**, **System Monitor**, **AI Command Center**, **Live Weather**, **Media Controller**, **Tasks & Focus**, **Quick Apps**, **Online Hub**, and **Quick Notes**, with drag-to-move grid snapping, corner drag-to-resize and size presets (`Compact`, `Medium`, `Wide`, `Large`), **Desktop layer** (`HWND_BOTTOM`) vs **Always on top** (`HWND_TOPMOST`), lock/unlock, opacity slider, auto-hide in fullscreen/games, right-click per-widget context menus, and 1-click workspace presets (**Windows Pro**, **Developer & AI**, **Minimal**, **Productivity**, **Hide all**).
+- **Unified AI Command Center (`Settings → AI Hub & limits`)**: Auto-discovers installed and running AI tools on your PC — Claude Code, Claude Desktop, OpenAI Codex, ChatGPT, Antigravity, Gemini CLI, Cursor, Windsurf, GitHub Copilot, OpenCode, T3 Code, Orca, Ollama (`:11434`), LM Studio (`:1234`), DeepSeek, and OpenRouter — displaying quotas, reset windows, active/waiting agents, loaded local models, capabilities, and 1-click launching.
+- **Smart Online & Offline Mode (`Settings → Online & feeds`)**: User-controlled master `[online]` switch (also in Quick Settings and the Settings header) with per-feature toggles for live Open-Meteo weather & AQI, Windows geolocation, LRCLIB synced lyrics, GitHub contributions & streak, locally cached remote HTTPS/webcal `.ics` calendars, **Online Hub** (RSS/Atom headlines, CoinGecko market quotes, website/API uptime & latency pings, custom JSON metrics), local AI server probing, and SHA-256 verified GitHub release updates.
+- **Windows-Familiar Startup Layout**: Fresh installs start with a clean full-width docked glass bar (`Squares` Start + Apps on the left, Pill in the center, AI Hub + Tray with overflow arrow + Status/Clock + Show Desktop on the right, Start anchored at the Start button) while keeping every island and widget 100% customizable.
+- **Quick Settings & Search Integration**: Added **Widgets** and **Online** Quick Settings tiles, enhanced the right-click bar menu, and added full Arabic RTL translations for all new features and controls.
+
+### Performance (≤ 5% CPU & RAM Engineering)
+
+- Added **Eco CPU mode (`privacy.eco_cpu = true`)** alongside **Low-memory mode** and live **CPU % · RAM MB (% of total)** telemetry across the Settings header, Privacy page, Memory island, and System Monitor widget.
+- Eliminated DWM re-blur storms, gated 2× icon/badge oversampling and continuous 60 Hz audio FFT behind Eco/Low-RAM budgets, added FNV-1a tray bitmap diffing to skip redundant uploads, fixed periodic working-set trim scheduling, preserved active bar task icons during cache eviction to stop reload thrashing, and skipped unnecessary virtual desktop scans.
+
+### Fixed
+
+- **Bar & Panel Disappearing Fixes**: Added a `220 ms` fullscreen-entry hysteresis (with instant `0 ms` restore), recognized all Smooth windows (including desktop widgets) as own-process windows so clicks never dismiss or bury the shell, hardened `Overlay::tick` and `Overlay::ensure_topmost` Z-order watchdogs, kept panels open while configuring settings, and prevented `step_aside` from prematurely hiding the bar during focus transitions.
+
 ## 0.7.5
 
 ### Fixed

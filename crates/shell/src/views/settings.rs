@@ -25,15 +25,16 @@ fn page(p: Page) -> (char, &'static str) {
         Page::Look => (g::BRUSH, tr("Appearance")),
         Page::Bar => (g::BAR, tr("Bar")),
         Page::Islands => (g::ISLANDS, tr("Islands")),
+        Page::Widgets => (g::ISLANDS, tr("Desktop widgets")),
         Page::Apps => (g::APPS, tr("Apps and windows")),
         Page::Home => (g::HOME, tr("Home panel")),
         Page::Quick => (g::SLIDERS, tr("Quick settings")),
         Page::Search => (g::SEARCH, tr("Start and search")),
         Page::Alerts => (g::BELL, tr("Notifications")),
         Page::Keys => (g::KEYBOARD, tr("Shortcuts")),
-        Page::Ai => (g::BOLT, tr("AI limits")),
-        Page::Feeds => (g::GLOBE, tr("Weather and accounts")),
-        Page::Privacy => (g::SHIELD, tr("Privacy")),
+        Page::Ai => (g::BOLT, tr("AI Hub & limits")),
+        Page::Feeds => (g::GLOBE, tr("Online & feeds")),
+        Page::Privacy => (g::SHIELD, tr("Performance & privacy")),
         Page::About => (g::INFO, tr("About")),
     }
 }
@@ -50,7 +51,7 @@ pub fn draw(ui: &mut Ui, p: Page) {
     nav.cut_top(4.0);
     ui.field(nav.cut_top(34.0), Field::Find, tr("Find a setting"), Some(g::SEARCH), 13.0);
     nav.cut_top(8.0);
-    let step = (nav.h / Page::ALL.len() as f32).min(38.0);
+    let step = (nav.h / Page::ALL.len() as f32).min(36.0);
     let finding = finding(ui.st);
     for x in Page::ALL {
         let r = nav.cut_top(step).inset(0.0, 1.0);
@@ -69,11 +70,23 @@ pub fn draw(ui: &mut Ui, p: Page) {
     let mut a = a.inset(26.0, 16.0);
     let mut head = a.cut_top(42.0);
     ui.icon_button(head.cut_right(34.0).center(32.0, 32.0), g::CLOSE, tr("Close"), Act::Close);
-    let badge_label = tr("Offline mode");
+    let online = ui.st.cfg.online.enabled;
+    let badge_label = if online { tr("Online mode") } else { tr("Offline mode") };
     let badge_w = ui.p.measure(badge_label, 11.5, 600) + 22.0;
     let badge = head.cut_right(badge_w + 8.0).center(badge_w, 24.0);
     ui.p.fill(badge, 12.0, c.card);
-    ui.center(badge_label, badge, 11.5, 600, c.accent);
+    ui.center(badge_label, badge, 11.5, 600, if online { c.good } else { c.dim });
+    ui.spot(badge, badge_label, 12.0, Act::Set(Rc::new(|c| c.online.enabled ^= true)));
+    if ui.st.own_ram_bytes > 0 {
+        let ram_pct = smooth_core::memory::ram_percent(ui.st.own_ram_bytes, ui.st.total_ram_bytes.max(ui.st.stats.mem_total));
+        let ok = smooth_core::memory::within_budget(ui.st.own_cpu, ram_pct);
+        let perf = format!("{} · {}", smooth_core::memory::format_cpu(ui.st.own_cpu), smooth_core::memory::format_mb(ui.st.own_ram_bytes));
+        let pw = ui.p.measure(&perf, 11.0, 600) + 18.0;
+        let pbadge = head.cut_right(pw + 6.0).center(pw, 24.0);
+        ui.p.fill(pbadge, 12.0, c.card);
+        ui.center(&perf, pbadge, 11.0, 600, if ok { c.good } else { c.warn });
+        ui.spot(pbadge, tr("Performance & privacy"), 12.0, Act::Open(What::Settings(Page::Privacy)));
+    }
     ui.text(if finding { tr("Find a setting") } else { page(p).1 }, head, 20.0, 600, c.text);
     a.cut_top(8.0);
     // Measure the page by laying it out without painting.
@@ -411,6 +424,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "pill.lyrics",
             "home.new_songs",
         ],
+        Page::Widgets => &["widgets.enabled", "widgets.snap_grid", "widgets.grid_size", "widgets.lock_all", "widgets.opacity", "widgets.hide_in_fullscreen"],
         Page::Apps => &[
             "bar.icon_size",
             "bar.magnify",
@@ -480,8 +494,34 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "alerts.downloads",
         ],
         Page::Keys => &["general.win_key", "general.alt_tab", "general.media_keys", "general.clips_key", "general.search_key", "switcher.same_app"],
-        Page::Ai => &["ai.t3", "ai.claude", "ai.codex", "ai.ask_claude", "ai.ask_codex", "ai.orca", "ai.number", "ai.both", "ai.count", "ai.detail", "ai.grouped", "ai.warn"],
-        Page::Feeds => &["weather.units", "weather.air"],
+        Page::Ai => &[
+            "ai.t3",
+            "ai.claude",
+            "ai.codex",
+            "ai.ask_claude",
+            "ai.ask_codex",
+            "ai.orca",
+            "ai.scan_apps",
+            "online.local_ai_servers",
+            "ai.number",
+            "ai.both",
+            "ai.count",
+            "ai.detail",
+            "ai.grouped",
+            "ai.warn",
+        ],
+        Page::Feeds => &[
+            "online.enabled",
+            "online.weather",
+            "online.geolocation",
+            "online.lyrics",
+            "online.github",
+            "online.remote_calendars",
+            "online.feeds",
+            "online.refresh_minutes",
+            "weather.units",
+            "weather.air",
+        ],
         Page::Privacy => &[
             "feeds.clipboard",
             "feeds.skip_secrets",
@@ -489,6 +529,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "feeds.remember",
             "privacy.allow_web_links",
             "privacy.low_ram",
+            "privacy.eco_cpu",
             "privacy.trim_interval_secs",
             "privacy.clear_clips_on_exit",
             "privacy.pause_when_idle",
@@ -520,6 +561,7 @@ fn page_rows(l: &mut List, p: Page) {
         Page::Look => look(l),
         Page::Bar => bar(l),
         Page::Islands => islands(l),
+        Page::Widgets => desktop_widgets(l),
         Page::Apps => apps(l),
         Page::Home => home(l),
         Page::Quick => quick(l),
@@ -530,6 +572,100 @@ fn page_rows(l: &mut List, p: Page) {
         Page::Feeds => feeds(l),
         Page::Privacy => privacy(l),
         Page::About => about(l),
+    }
+}
+
+fn desktop_widgets(l: &mut List) {
+    use smooth_core::widgets::{WidgetKind, WidgetLayer, WidgetPreset, WidgetSize};
+    let cfg = &l.ui.st.cfg;
+    let wcfg = &cfg.widgets;
+    l.section(tr("Desktop widgets"));
+    l.toggle(tr("Show desktop widgets"), tr("Persistent glass cards pinned cleanly to your desktop or floating on top"), wcfg.enabled, |c| c.widgets.enabled ^= true);
+    let presets = [
+        (tr("Windows Pro").into(), false, Act::WidgetPreset(WidgetPreset::WindowsPro)),
+        (tr("Dev & AI").into(), false, Act::WidgetPreset(WidgetPreset::DeveloperAi)),
+        (tr("Minimal").into(), false, Act::WidgetPreset(WidgetPreset::Minimal)),
+        (tr("Productivity").into(), false, Act::WidgetPreset(WidgetPreset::Productivity)),
+        (tr("Off").into(), !wcfg.enabled, Act::WidgetPreset(WidgetPreset::Off)),
+    ];
+    l.choose(tr("Workspace presets"), tr("Apply a curated widget layout in one click"), &presets);
+    l.toggle(tr("Snap to grid"), tr("Aligns widgets cleanly while dragging or resizing"), wcfg.snap_grid, |c| c.widgets.snap_grid ^= true);
+    if wcfg.snap_grid {
+        l.pick(tr("Grid size"), "", picks!(wcfg.grid_size, widgets.grid_size; "8 px" => 8.0, "16 px" => 16.0, "24 px" => 24.0, "32 px" => 32.0));
+    }
+    l.toggle(tr("Lock all widgets"), tr("Prevents moving or resizing any widget on the desktop"), wcfg.lock_all, |c| c.widgets.lock_all ^= true);
+    l.toggle(tr("Hide in fullscreen & games"), tr("Automatically pauses desktop widgets while gaming or watching fullscreen videos"), wcfg.hide_in_fullscreen, |c| {
+        c.widgets.hide_in_fullscreen ^= true
+    });
+    let op_pct = percent((wcfg.opacity * 100.0).round());
+    l.amount(tr("Widget opacity"), &op_pct, ((wcfg.opacity - 0.30) / 0.70).clamp(0.0, 1.0), Slide::WidgetOpacity);
+
+    l.section(tr("Quick Notes"));
+    l.field(tr("Sticky note text"), tr("Shown on the Quick Notes desktop widget"), Field::WidgetNote, tr("Write a quick note…"));
+
+    l.section(tr("Individual widgets"));
+    l.note(tr("Drag any widget's header to move it, drag the bottom-right corner to resize, or right-click a widget for full controls."));
+    for kind in WidgetKind::ALL {
+        let item = wcfg.items.iter().find(|w| w.kind == kind);
+        let on = item.is_some_and(|w| w.enabled);
+        let id = item.map(|w| w.id.clone()).unwrap_or_else(|| kind.default_id().into());
+        let sub = if let Some(w) = item.filter(|w| w.enabled) {
+            let layer = if w.layer == WidgetLayer::Top { tr("Always on top") } else { tr("Desktop") };
+            let sz = match w.size {
+                WidgetSize::Compact => tr("Compact"),
+                WidgetSize::Medium => tr("Medium"),
+                WidgetSize::Wide => tr("Wide"),
+                WidgetSize::Large => tr("Large"),
+            };
+            format!("{layer} · {sz}")
+        } else {
+            tr("Hidden").into()
+        };
+        l.switch(tr(kind.label()), &sub, on, Act::WidgetToggle(kind));
+        if let Some(w) = item.filter(|w| w.enabled) {
+            let id_top = id.clone();
+            let id_desk = id.clone();
+            let layer_choices = [
+                (
+                    tr("Desktop").into(),
+                    w.layer == WidgetLayer::Desktop,
+                    Act::Set(Rc::new(move |c| {
+                        if let Some(x) = c.widgets.widget_mut(&id_desk) {
+                            x.layer = WidgetLayer::Desktop;
+                        }
+                    })),
+                ),
+                (
+                    tr("On top").into(),
+                    w.layer == WidgetLayer::Top,
+                    Act::Set(Rc::new(move |c| {
+                        if let Some(x) = c.widgets.widget_mut(&id_top) {
+                            x.layer = WidgetLayer::Top;
+                        }
+                    })),
+                ),
+            ];
+            l.choose(tr("Layer"), "", &layer_choices);
+            let sizes = [(tr("Compact"), WidgetSize::Compact), (tr("Medium"), WidgetSize::Medium), (tr("Wide"), WidgetSize::Wide), (tr("Large"), WidgetSize::Large)];
+            let size_choices: Vec<(String, bool, Act)> = sizes
+                .into_iter()
+                .map(|(label, sz)| {
+                    let wid = id.clone();
+                    (
+                        label.into(),
+                        w.size == sz,
+                        Act::Set(Rc::new(move |c| {
+                            if let Some(x) = c.widgets.widget_mut(&wid) {
+                                x.size = sz;
+                                x.w = 0.0;
+                                x.h = 0.0;
+                            }
+                        })),
+                    )
+                })
+                .collect();
+            l.choose(tr("Widget size"), "", &size_choices);
+        }
     }
 }
 
@@ -1203,6 +1339,28 @@ fn keys(l: &mut List) {
 fn ai(l: &mut List) {
     let st = l.ui.st;
     let cfg = &st.cfg;
+    l.section(tr("AI programs on this PC"));
+    l.toggle(tr("Auto-detect AI apps & tools"), tr("Scans installed & running AI editors, CLIs, desktop apps, and agents"), cfg.ai.scan_apps, |c| c.ai.scan_apps ^= true);
+    l.toggle(tr("Query local AI servers"), tr("Reads loaded models from Ollama (127.0.0.1:11434) and LM Studio (127.0.0.1:1234)"), cfg.online.local_ai_servers, |c| c.online.local_ai_servers ^= true);
+    let merged = st.merged_ai_apps();
+    let running = merged.iter().filter(|a| a.running).count();
+    let scan_sub = if merged.is_empty() { tr("Click to scan installed AI tools and local servers").into() } else { format!("{} {} · {} {}", merged.len(), tr("detected"), running, tr("running")) };
+    l.button(tr("Detected AI tools"), &scan_sub, tr("Scan now"), Act::RefreshAiApps);
+    for app in merged.into_iter().take(8) {
+        let mut parts = vec![tr(app.kind.label()).to_string()];
+        if app.running {
+            parts.push(tr("Running").into());
+        }
+        if !app.models.is_empty() {
+            parts.push(app.models.iter().take(2).cloned().collect::<Vec<_>>().join(", "));
+        } else if !app.status.is_empty() {
+            parts.push(app.status.clone());
+        } else {
+            parts.push(app.features.iter().take(2).copied().collect::<Vec<_>>().join(" · "));
+        }
+        let sub = parts.join(" · ");
+        l.button(&app.name, &sub, tr("Open"), Act::LaunchAi(app.id));
+    }
     l.section(tr("Where the numbers come from"));
     match st.found.t3 {
         Some(n) => {
@@ -1224,18 +1382,23 @@ fn ai(l: &mut List) {
         (true, true, _) => (Claude::Code, tr("Connected: limits update while you use it")),
         (true, _, true) => (Claude::App, tr("Claude Code also tells when limits start over")),
         (false, _, true) => (Claude::Off, tr("Nothing is read")),
-        _ => (Claude::Off, tr("Reads your limits from local Claude files only")),
+        _ => (Claude::Off, tr("Reads your limits from Claude Desktop and Claude Code")),
     };
     let mut ways = vec![(tr("Off"), Claude::Off), (tr("App"), Claude::App), ("Claude Code", Claude::Code)];
     ways.retain(|w| w.1 != Claude::App || st.found.claude);
     l.choose("Claude", sub, &ways.into_iter().map(|(n, c)| (n.to_string(), now == c, Act::Claude(c))).collect::<Vec<_>>());
+    if cfg.ai.claude {
+        l.toggle(tr("Ask Claude Code when limits are old"), tr("Runs a silent background query when local data is stale"), cfg.ai.ask_claude, |c| c.ai.ask_claude ^= true);
+    }
     l.toggle("Codex", tr("Reads what it writes down on this PC"), cfg.ai.codex, |c| {
         c.ai.codex ^= true;
-        c.ai.ask_codex = false;
+        c.ai.ask_codex &= c.ai.codex;
     });
-    l.note(tr("Background CLI queries are disabled in this private offline build. Only local JSON files are read."));
+    if cfg.ai.codex {
+        l.toggle(tr("Ask Codex when limits are old"), tr("Queries Codex app-server in the background when needed"), cfg.ai.ask_codex, |c| c.ai.ask_codex ^= true);
+    }
     for (i, s) in cfg.ai.sources.iter().enumerate() {
-        let name = smooth_platform::util::file_stem(s);
+        let name = if s.starts_with("https://") { short_url(s) } else { smooth_platform::util::file_stem(s) };
         let sub = match st.found.own.get(i) {
             Some(0) => tr("No limits in there").to_string(),
             Some(n) => plural(*n as u64, "account with limits", "accounts with limits"),
@@ -1244,7 +1407,7 @@ fn ai(l: &mut List) {
         let gone = s.clone();
         l.button(&name, &sub, tr("Remove"), Act::Set(Rc::new(move |c| c.ai.sources.retain(|x| *x != gone))));
     }
-    l.field(tr("Something else"), tr("A local JSON file on this PC"), Field::Limits, "C:\\…\\limits.json");
+    l.field(tr("Custom limit source"), tr("A local JSON file or https:// JSON endpoint"), Field::Limits, "https://… or C:\\…\\limits.json");
     l.button(tr("Example of such a file"), tr("Any program or script can write one"), tr("Copy"), Act::Copy(EXAMPLE.into()));
     if !st.accounts.is_empty() {
         l.section(tr("Accounts"));
@@ -1277,20 +1440,56 @@ fn ai(l: &mut List) {
     l.toggle(tr("Accounts of one service together"), tr("In short lines, for those who have many"), cfg.ai.grouped, |c| c.ai.grouped ^= true);
     let on = cfg.bar.zone(Island::Ai).is_some();
     let sub = l.room(Island::Ai);
-    l.switch(tr("Show this island"), sub, on, Act::Set(Rc::new(move |c| c.bar.put(Island::Ai, (!on).then_some(Zone::Middle)))));
+    l.switch(tr("Show this island"), sub, on, Act::Set(Rc::new(move |c| c.bar.put(Island::Ai, (!on).then_some(Zone::Right)))));
     l.section(tr("Notifications"));
     l.toggle(tr("Tell me about my limits"), tr("When one is nearly used up, and when it is back"), cfg.ai.warn, |c| c.ai.warn ^= true);
 }
 
 fn feeds(l: &mut List) {
-    let cfg = &l.ui.st.cfg;
-    l.section(tr("Offline mode"));
-    l.note(tr("Online weather, geolocation, GitHub contributions, lyrics, and remote calendars are completely disabled in this private build."));
+    let st = l.ui.st;
+    let cfg = &st.cfg;
+    l.section(tr("Online mode"));
+    l.toggle(tr("Enable online features"), tr("Turn off anytime for 100% local offline mode with zero network requests"), cfg.online.enabled, |c| c.online.enabled ^= true);
+    if cfg.online.enabled {
+        l.button(tr("Online feeds & widgets"), tr("Refreshes live weather, GitHub, RSS headlines, market quotes, and uptime pings"), tr("Refresh now"), Act::RefreshOnline);
+    }
+    l.section(tr("Weather"));
+    l.toggle(tr("Live weather & forecast"), tr("Current weather, hourly strip, and 7-day forecast from Open-Meteo"), cfg.online.weather, |c| c.online.weather ^= true);
+    l.toggle(tr("Windows location access"), tr("Detects your city automatically via Windows location services"), cfg.online.geolocation, |c| c.online.geolocation ^= true);
+    if let Some(t) = &cfg.weather.town {
+        l.button(&t.name, &t.region, tr("Remove"), Act::Set(Rc::new(|c| c.weather.town = None)));
+    }
+    if cfg.online.enabled && cfg.online.weather {
+        if cfg.online.geolocation {
+            l.button(tr("Current location"), tr("Uses Windows location to find your weather"), tr("Use my location"), Act::Here);
+        }
+        l.field(tr("Search town or city"), tr("Type at least 2 letters to search"), Field::Town, tr("City name…"));
+        for t in st.towns.iter().take(5).cloned() {
+            let label = t.name.clone();
+            let sub = t.region.clone();
+            l.button(&label, &sub, tr("Choose"), Act::Town(t));
+        }
+    }
+    l.pick(tr("Temperature units"), "", picks!(cfg.weather.units, weather.units; "°C" => Units::Celsius, "°F" => Units::Fahrenheit));
+    l.toggle(tr("Air quality index"), tr("Shows AQI alongside weather details"), cfg.weather.air, |c| c.weather.air ^= true);
+
+    l.section(tr("Lyrics & GitHub"));
+    l.toggle(tr("Synced song lyrics"), tr("Fetches time-synced lyrics from LRCLIB for the pill and media widget"), cfg.online.lyrics, |c| c.online.lyrics ^= true);
+    if cfg.online.lyrics {
+        l.toggle(tr("Show lyrics in the pill"), tr("Displays the current lyric line while music is playing"), cfg.pill.lyrics, |c| c.pill.lyrics ^= true);
+    }
+    l.toggle(tr("GitHub contributions"), tr("Fetches your public contribution graph and streak"), cfg.online.github, |c| c.online.github ^= true);
+    if cfg.online.github {
+        l.field(tr("GitHub username"), tr("Shown on the GitHub island and Online Hub widget"), Field::Github, "octocat");
+    }
+
     l.section(tr("Calendars"));
+    l.toggle(tr("Sync remote HTTPS calendars"), tr("Downloads remote .ics/webcal feeds and caches them locally on disk"), cfg.online.remote_calendars, |c| c.online.remote_calendars ^= true);
     for (i, u) in cfg.feeds.calendars.iter().enumerate() {
+        let kind_sub = if u.starts_with("https://") { tr("Remote HTTPS calendar (cached)") } else { tr("Local .ics calendar file") };
         l.button(
             &short_url(u),
-            tr("Local .ics calendar file"),
+            kind_sub,
             tr("Remove"),
             Act::Set(Rc::new(move |c| {
                 if i < c.feeds.calendars.len() {
@@ -1299,24 +1498,58 @@ fn feeds(l: &mut List) {
             })),
         );
     }
-    l.field(tr("Add a calendar"), tr("Local .ics file on this PC"), Field::Calendar, "C:\\…\\calendar.ics");
+    l.field(tr("Add a calendar"), tr("Remote https:// .ics URL or local .ics file path"), Field::Calendar, "https://… or C:\\…\\calendar.ics");
+
+    l.section(tr("Online Hub feeds"));
+    l.toggle(tr("Live RSS, quotes & uptime monitors"), tr("Powers the Online Hub desktop widget with headlines, crypto/market quotes, and endpoint pings"), cfg.online.feeds, |c| {
+        c.online.feeds ^= true
+    });
+    l.pick(
+        tr("Refresh interval"),
+        tr("How often online feeds refresh in the background"),
+        picks!(cfg.online.refresh_minutes, online.refresh_minutes; "5m" => 5, "15m" => 15, "30m" => 30, "60m" => 60),
+    );
+    for (i, src) in cfg.online.sources.iter().enumerate() {
+        let kind = match src.kind {
+            smooth_core::online::FeedKind::Rss => "RSS",
+            smooth_core::online::FeedKind::StatusPing => "Ping",
+            smooth_core::online::FeedKind::JsonMetric => "JSON",
+            smooth_core::online::FeedKind::Crypto => "Market",
+        };
+        let sub = format!("{kind} · {}", short_url(&src.url));
+        l.button(
+            &src.name,
+            &sub,
+            tr("Remove"),
+            Act::Set(Rc::new(move |c| {
+                if i < c.online.sources.len() {
+                    c.online.sources.remove(i);
+                }
+            })),
+        );
+    }
+    l.field(tr("Add RSS feed or website"), tr("RSS/Atom XML URLs become news headlines; other https:// URLs become uptime monitors"), Field::OnlineSource, "https://…");
 }
 
 fn privacy(l: &mut List) {
     let st = l.ui.st;
     let cfg = &st.cfg;
-    l.section(tr("Offline shield"));
-    l.note(tr("Private local-only build: WinHTTP networking, geolocation, auto-updates, telemetry, and hidden CLI commands are completely removed."));
-    l.toggle(tr("Allow opening web links"), tr("Let clicking external links or web searches open your browser"), cfg.privacy.allow_web_links, |c| c.privacy.allow_web_links ^= true);
-    l.section(tr("Memory & performance"));
-    let mem_bytes = smooth_platform::util::memory_bytes();
-    let mem_title = if mem_bytes > 0 { tr("Memory usage: {}").replace("{}", &smooth_core::memory::format_mb(mem_bytes)) } else { tr("Memory usage").into() };
+    l.section(tr("Performance budget (≤ 5% CPU & RAM)"));
+    let mem_bytes = if st.own_ram_bytes > 0 { st.own_ram_bytes } else { smooth_platform::util::memory_bytes() };
+    let total_ram = st.total_ram_bytes.max(st.stats.mem_total);
+    let ram_pct = smooth_core::memory::ram_percent(mem_bytes, total_ram);
+    let within = smooth_core::memory::within_budget(st.own_cpu, ram_pct);
+    let mem_title =
+        if mem_bytes > 0 { format!("CPU {} · RAM {} ({:.2}%)", smooth_core::memory::format_cpu(st.own_cpu), smooth_core::memory::format_mb(mem_bytes), ram_pct) } else { tr("Resource usage").into() };
     let mem_sub = if mem_bytes > 0 {
-        tr("{}% less RAM than Windows 11 shell").replace("{}", &smooth_core::memory::saved_percent(mem_bytes).to_string())
+        let status = if within { tr("Within ≤ 5% target") } else { tr("Above 5% target") };
+        format!("{} · {}", status, tr("{}% less RAM than Windows 11 shell").replace("{}", &smooth_core::memory::saved_percent(mem_bytes).to_string()))
     } else {
         tr("Releases unused image caches, heaps, and working set").into()
     };
+    l.warn = !within && mem_bytes > 0;
     l.button(&mem_title, &mem_sub, tr("Trim memory now"), Act::TrimMemory);
+    l.toggle(tr("Eco CPU mode (≤ 5%)"), tr("Adaptive polling intervals, disables background audio FFT, eliminates DWM blur storms"), cfg.privacy.eco_cpu, |c| c.privacy.eco_cpu ^= true);
     l.toggle(tr("Low-memory mode"), tr("Lighter glass, smaller icon cache, and automatic working-set trimming"), cfg.privacy.low_ram, |c| c.privacy.low_ram ^= true);
     l.toggle(tr("Pause stats when idle"), tr("Stops CPU, RAM, GPU, and disk polling while you are away"), cfg.privacy.pause_when_idle, |c| c.privacy.pause_when_idle ^= true);
     l.pick(
@@ -1324,8 +1557,9 @@ fn privacy(l: &mut List) {
         tr("How often idle memory is compacted in low-memory mode"),
         picks!(cfg.privacy.trim_interval_secs, privacy.trim_interval_secs; "30s" => 30, "60s" => 60, "5m" => 300),
     );
-    l.section(tr("What stays here"));
-    l.note(tr("There is no account and no tracking. Notes, clipboard and screen time live in one folder on this PC and are never sent anywhere."));
+    l.section(tr("Privacy & links"));
+    l.toggle(tr("Allow opening web links"), tr("Let clicking external links, feeds, or web searches open your browser"), cfg.privacy.allow_web_links, |c| c.privacy.allow_web_links ^= true);
+    l.note(tr("There is no account and no telemetry. Notes, widgets, clipboard, and screen time live locally on this PC. Online features only contact the providers you enable."));
     l.note(tr("Login codes are forgotten when Smooth closes, unless you pin one. Notifications are only read while the home panel, the pill or login codes need them."));
     l.toggle(tr("Remember what I copy"), tr("Passwords from password managers are always skipped"), cfg.feeds.clipboard, |c| c.feeds.clipboard ^= true);
     if cfg.feeds.clipboard {
@@ -1347,12 +1581,21 @@ fn privacy(l: &mut List) {
 }
 
 fn about(l: &mut List) {
+    let st = l.ui.st;
+    let cfg = &st.cfg;
     l.section(smooth_core::APP);
     let title = format!("{} {}", tr("Version"), Version::own());
-    let mem_bytes = smooth_platform::util::memory_bytes();
-    let sub = if mem_bytes > 0 { format!("{} · {}", tr("Private offline build"), smooth_core::memory::format_mb(mem_bytes)) } else { tr("Private offline build").into() };
+    let mem_bytes = if st.own_ram_bytes > 0 { st.own_ram_bytes } else { smooth_platform::util::memory_bytes() };
+    let mode = if cfg.online.enabled { tr("Online mode") } else { tr("Offline mode") };
+    let sub = if mem_bytes > 0 { format!("{mode} · CPU {} · {}", smooth_core::memory::format_cpu(st.own_cpu), smooth_core::memory::format_mb(mem_bytes)) } else { mode.into() };
     l.button(&title, &sub, tr("Trim memory now"), Act::TrimMemory);
-    l.note(tr("Free software under the GPL 3.0 licence. Custom offline local-only build with no external servers or automatic updates."));
+    l.toggle(tr("Check for updates"), tr("Checks GitHub releases automatically when Online mode is enabled"), cfg.general.updates, |c| c.general.updates ^= true);
+    if cfg.online.enabled {
+        let up_label = if st.update.newer().is_some() { tr("Update Smooth") } else { tr("Check now") };
+        let up_act = if st.update.newer().is_some() { Act::Open(What::Update) } else { Act::LookForUpdate };
+        l.button(tr("Updates"), tr("Verifies SHA-256 and rolls back automatically if a new version fails"), up_label, up_act);
+    }
+    l.note(tr("Free software under the GPL 3.0 licence. Engineered for Windows 11 with desktop widgets, AI Command Center, and ≤ 5% resource usage."));
     l.button(tr("Quit"), tr("The Windows taskbar comes back at once"), tr("Quit"), Act::Quit);
 }
 
@@ -1436,6 +1679,9 @@ mod tests {
             "feeds.calendars",
             "ai.sources",
             "ai.accounts",
+            "online.crypto",
+            "online.sources",
+            "widgets.items",
         ];
         let on_pages = reset(Page::About).1;
         let mut all: Vec<&str> = on_pages.iter().chain(&stays).copied().collect();

@@ -755,6 +755,52 @@ pub fn memory_bytes() -> u64 {
     }
 }
 
+/// Total installed physical memory in bytes (cached once for zero runtime cost).
+pub fn total_memory_bytes() -> u64 {
+    use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    static TOTAL: OnceLock<u64> = OnceLock::new();
+    *TOTAL.get_or_init(|| unsafe {
+        let mut m = MEMORYSTATUSEX { dwLength: size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
+        if GlobalMemoryStatusEx(&mut m).is_ok() {
+            m.ullTotalPhys
+        } else {
+            0
+        }
+    })
+}
+
+/// Smooth's own recent CPU usage as a percentage of total machine capacity (0.0–100.0).
+/// Uses `GetProcessTimes` vs `GetSystemTimes` delta so there is zero WMI/PDH overhead.
+pub fn own_cpu_percent() -> f32 {
+    use std::sync::Mutex;
+    static LAST: Mutex<Option<(u64, u64, f32)>> = Mutex::new(None);
+    let ft = |f: FILETIME| ((f.dwHighDateTime as u64) << 32) | f.dwLowDateTime as u64;
+    unsafe {
+        let (mut cr, mut ex, mut pk, mut pu) = Default::default();
+        let (mut si, mut sk, mut su) = Default::default();
+        if GetProcessTimes(GetCurrentProcess(), &mut cr, &mut ex, &mut pk, &mut pu).is_err() || GetSystemTimes(Some(&mut si), Some(&mut sk), Some(&mut su)).is_err() {
+            return 0.0;
+        }
+        let proc_time = ft(pk).saturating_add(ft(pu));
+        let sys_time = ft(sk).saturating_add(ft(su));
+        let mut guard = LAST.lock().unwrap();
+        let pct = match *guard {
+            Some((prev_p, prev_s, cached)) => {
+                let ds = sys_time.saturating_sub(prev_s);
+                // Avoid noisy spikes if sampled twice in the same millisecond; reuse cached reading.
+                if ds < 5_000_000 {
+                    return cached;
+                }
+                let dp = proc_time.saturating_sub(prev_p);
+                ((dp as f64 / ds as f64) * 100.0).clamp(0.0, 100.0) as f32
+            }
+            None => 0.0,
+        };
+        *guard = Some((proc_time, sys_time, pct));
+        pct
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

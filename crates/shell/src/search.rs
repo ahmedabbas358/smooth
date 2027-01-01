@@ -174,8 +174,14 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
             v.push(app_hit(st, a, s + known + habit(&a.id)));
         }
     }
-    let commands: [(&'static str, char, Act); 23] = [
+    let commands: [(&'static str, char, Act); 29] = [
         ("Settings", g::SETTINGS, Act::Open(What::Settings(Page::General))),
+        ("Desktop widgets", g::ISLANDS, Act::Open(What::Settings(Page::Widgets))),
+        ("AI Hub", g::BOLT, Act::Open(What::Settings(Page::Ai))),
+        ("Online mode", g::GLOBE, Act::Set(std::rc::Rc::new(|c| c.online.enabled ^= true))),
+        ("Refresh AI tools", g::REFRESH, Act::RefreshAiApps),
+        ("Refresh online feeds", g::REFRESH, Act::RefreshOnline),
+        ("Eco CPU mode (≤ 5%)", g::LEAF, Act::Set(std::rc::Rc::new(|c| c.privacy.eco_cpu ^= true))),
         ("Privacy & memory", g::SHIELD, Act::Open(What::Settings(Page::Privacy))),
         ("Trim memory", g::MEMORY, Act::TrimMemory),
         ("Low-memory mode", g::LEAF, Act::Set(std::rc::Rc::new(|c| c.privacy.low_ram ^= true))),

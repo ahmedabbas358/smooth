@@ -39,6 +39,7 @@ pub static WEATHER: Turn = Turn(AtomicU64::new(0));
 pub static TOWNS: Turn = Turn(AtomicU64::new(0));
 pub static CALENDARS: Turn = Turn(AtomicU64::new(0));
 pub static GITHUB: Turn = Turn(AtomicU64::new(0));
+pub static ONLINE: Turn = Turn(AtomicU64::new(0));
 pub static DOCUMENTS: Turn = Turn(AtomicU64::new(0));
 
 /// Everything that arrives from other threads. A number in front is the turn it belongs to.
@@ -110,6 +111,10 @@ pub enum Msg {
     Here(u64, Option<(f64, f64)>),
     Events(u64, Vec<Event>),
     Github(u64, Vec<(Date, u8, u32)>),
+    /// Live RSS headlines, market quotes, service status pings, and custom JSON metrics.
+    Online(u64, smooth_core::online::OnlineData),
+    /// Detected AI programs on this PC with their running state and local models.
+    AiApps(Vec<smooth_core::ai_apps::AiApp>),
     Limits(Vec<Plan>, Found),
     /// One of the programs has answered, or a file with limits was written.
     MoreLimits,
@@ -175,10 +180,10 @@ impl Link {
 /// Loads pictures. Windows takes some 35 ms for one icon of a store app, hence several threads.
 pub struct Loader(Sender<(String, Option<isize>)>);
 impl Loader {
-    pub fn new(link: &Link) -> Loader {
+    pub fn new(link: &Link, threads: usize) -> Loader {
         let (tx, rx) = channel::<(String, Option<isize>)>();
         let rx = Arc::new(Mutex::new(rx));
-        for _ in 0..4 {
+        for _ in 0..threads.clamp(1, 4) {
             let (rx, link) = (rx.clone(), link.clone());
             thread("pictures", move || loop {
                 let Ok((key, window)) = rx.lock().unwrap().recv() else { return };
@@ -452,45 +457,154 @@ pub fn files(link: &Link, query: String, everything: bool) {
     });
 }
 
-pub fn weather(link: &Link, _t: &Town, _air: bool) {
-    // Offline build: external weather API (Open-Meteo) is disabled.
-    link.send(Msg::Weather(WEATHER.next(), None));
+pub fn weather(link: &Link, t: &Town, air: bool) {
+    let (link, turn, lat, lon) = (link.clone(), WEATHER.next(), t.lat, t.lon);
+    thread("weather", move || {
+        let url = format!(
+            "https://api.open-meteo.com/v1/forecast?latitude={lat:.4}&longitude={lon:.4}&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code,is_day&hourly=temperature_2m,weather_code,precipitation_probability,is_day&daily=temperature_2m_max,temperature_2m_min,weather_code,precipitation_probability_max,uv_index_max,sunrise,sunset&timezone=auto&forecast_days=7"
+        );
+        let mut w = os::web::get(&url).ok().and_then(|j| smooth_core::feeds::weather(&j));
+        if let (Some(w), true) = (&mut w, air) {
+            let a = format!("https://air-quality-api.open-meteo.com/v1/air-quality?latitude={lat:.4}&longitude={lon:.4}&current=european_aqi,us_aqi");
+            w.air = os::web::get(&a).ok().and_then(|j| smooth_core::feeds::air(&j));
+        }
+        link.send(Msg::Weather(turn, w));
+    });
 }
-pub fn songs(link: &Link, key: String, _url: String) {
-    // Offline build: external lyrics API (LRCLIB) is disabled.
-    link.send(Msg::Songs(key, Some(vec![])));
+pub fn songs(link: &Link, key: String, url: String) {
+    let link = link.clone();
+    thread("lyrics", move || {
+        let found = os::web::get(&url).ok().map(|j| smooth_core::lyrics::songs(&j));
+        link.send(Msg::Songs(key, found));
+    });
 }
-pub fn towns(link: &Link, _name: &str) {
-    // Offline build: external geocoding API (Open-Meteo) is disabled.
-    link.send(Msg::Towns(TOWNS.next(), vec![]));
+pub fn towns(link: &Link, name: &str) {
+    let (link, turn, typed) = (link.clone(), TOWNS.next(), name.to_string());
+    let lang = smooth_core::i18n::language_code();
+    thread("towns", move || {
+        let mut found = vec![];
+        for q in smooth_core::feeds::town_names(&typed) {
+            let url = format!("https://geocoding-api.open-meteo.com/v1/search?name={}&count=10&language={lang}", smooth_core::search::encode(&q));
+            if let Ok(j) = os::web::get(&url) {
+                found = smooth_core::feeds::towns(&j, &typed);
+                if !found.is_empty() {
+                    break;
+                }
+            }
+        }
+        link.send(Msg::Towns(turn, found));
+    });
 }
 pub fn here(link: &Link) {
-    // Offline build: Windows geolocation is disabled.
-    link.send(Msg::Here(TOWNS.next(), None));
+    let (link, turn) = (link.clone(), TOWNS.next());
+    thread("location", move || link.send(Msg::Here(turn, os::place::here().ok())));
 }
-/// Local `.ics` calendar files only. Remote URLs are ignored in this private offline build.
-pub fn calendars(link: &Link, urls: Vec<String>) {
+/// Local `.ics` calendar files and (when `allow_remote`) remote HTTPS/webcal feeds with local disk cache.
+pub fn calendars(link: &Link, urls: Vec<String>, allow_remote: bool) {
     const LARGEST: usize = 32 << 20;
     let (link, turn) = (link.clone(), CALENDARS.next());
-    let local_files: Vec<String> = urls.into_iter().filter(|u| std::path::Path::new(u).is_file()).collect();
-    if local_files.is_empty() {
+    if urls.is_empty() {
         link.send(Msg::Events(turn, vec![]));
         return;
     }
     thread("calendars", move || {
         let today = Date::of(os::util::local_now());
+        let cache_dir = data_dir().join("calendars");
         let mut all = vec![];
-        for u in &local_files {
-            let text = ics::read_file(std::path::Path::new(u), LARGEST).unwrap_or_default();
-            all.extend(ics::events(&text, today.add(-60), today.add(370), &to_local));
+        for u in &urls {
+            let text = if u.starts_with("https://") {
+                if !allow_remote {
+                    continue;
+                }
+                let hash = u.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3));
+                let cached = cache_dir.join(format!("{hash:016x}.ics"));
+                match os::web::get_up_to(u, LARGEST) {
+                    Ok(t) => {
+                        let _ = smooth_core::store::write_atomic(&cached, t.as_bytes());
+                        t
+                    }
+                    Err(_) => ics::read_file(&cached, LARGEST).unwrap_or_default(),
+                }
+            } else {
+                ics::read_file(Path::new(u), LARGEST).unwrap_or_default()
+            };
+            if !text.is_empty() {
+                all.extend(ics::events(&text, today.add(-60), today.add(370), &to_local));
+            }
         }
         all.sort_by_key(|e| e.start);
         link.send(Msg::Events(turn, all));
     });
 }
-pub fn github(link: &Link, _user: &str) {
-    // Offline build: GitHub contributions fetching is disabled.
-    link.send(Msg::Github(GITHUB.next(), vec![]));
+pub fn github(link: &Link, user: &str) {
+    let (link, turn, user) = (link.clone(), GITHUB.next(), user.to_string());
+    if user.is_empty() {
+        link.send(Msg::Github(turn, vec![]));
+        return;
+    }
+    thread("github", move || {
+        let url = format!("https://github.com/users/{}/contributions", smooth_core::search::encode(&user));
+        let days = os::web::get(&url).ok().map(|h| smooth_core::feeds::contributions(&h)).unwrap_or_default();
+        link.send(Msg::Github(turn, days));
+    });
+}
+/// Scans installed & running AI tools on this PC plus optional local loopback AI servers (Ollama, LM Studio).
+pub fn ai_apps(link: &Link, installed_apps: Vec<(String, String, String)>, running_exes: Vec<String>, query_local_servers: bool) {
+    let link = link.clone();
+    thread("ai-apps", move || {
+        let detected = os::ai_apps::scan(&installed_apps, &running_exes, query_local_servers);
+        link.send(Msg::AiApps(detected));
+    });
+}
+/// Fetches live RSS/Atom headlines, website/API status pings, CoinGecko quotes, and custom JSON metrics.
+pub fn online(link: &Link, cfg: smooth_core::config::OnlineCfg) {
+    let (link, turn) = (link.clone(), ONLINE.next());
+    if !cfg.enabled || !cfg.feeds {
+        link.send(Msg::Online(turn, smooth_core::online::OnlineData::default()));
+        return;
+    }
+    thread("online-hub", move || {
+        use smooth_core::online::{self, FeedKind, OnlineData, ServicePing};
+        let mut data = OnlineData::default();
+        let now = os::util::local_now();
+        // Market/crypto quotes in a single lightweight HTTPS call.
+        if !cfg.crypto.is_empty() {
+            let ids = cfg.crypto.iter().take(8).map(|s| smooth_core::search::encode(s.trim())).collect::<Vec<_>>().join(",");
+            let url = format!("https://api.coingecko.com/api/v3/simple/price?ids={ids}&vs_currencies=usd&include_24hr_change=true");
+            if let Ok(json) = os::web::get_up_to(&url, 128 << 10) {
+                data.quotes = online::parse_coingecko_simple(&json, "usd");
+            }
+        }
+        for src in cfg.sources.iter().take(12) {
+            let Some(url) = online::https_url(&src.url) else { continue };
+            match src.kind {
+                FeedKind::Rss => {
+                    if let Ok(xml) = os::web::get_up_to(&url, 512 << 10) {
+                        data.headlines.extend(online::parse_rss_atom(&xml, &src.name, 4));
+                    }
+                }
+                FeedKind::StatusPing => {
+                    let (ok, status_code, latency_ms) = os::web::ping(&url);
+                    data.pings.push(ServicePing { name: src.name.clone(), url, ok, status_code, latency_ms, checked_at: now });
+                }
+                FeedKind::JsonMetric => {
+                    if let Ok(json) = os::web::get_up_to(&url, 256 << 10) {
+                        if let Some(m) = online::parse_json_metric(&json, &src.pointer, &src.name, &src.unit) {
+                            data.metrics.push(m);
+                        }
+                    }
+                }
+                FeedKind::Crypto => {
+                    if let Ok(json) = os::web::get_up_to(&url, 128 << 10) {
+                        data.quotes.extend(online::parse_coingecko_simple(&json, "usd"));
+                    }
+                }
+            }
+        }
+        data.headlines.truncate(12);
+        data.updated_at = now;
+        link.send(Msg::Online(turn, data));
+    });
 }
 
 /// Where the status line command leaves what Claude Code told it about an account; the usual one has no name.
@@ -532,10 +646,10 @@ pub fn agents(link: &Link, by: Maker) {
     });
 }
 /// Tells the limits, and asks the programs themselves if what they left is old and somebody would see the answer.
-pub fn limits(link: &Link, cfg: &Ai, by: Audience) {
+pub fn limits(link: &Link, cfg: &Ai, by: Audience, allow_remote: bool) {
     let (link, cfg) = (link.clone(), cfg.clone());
     thread("limits", move || {
-        let Some((all, found)) = read_limits(&cfg) else { return };
+        let Some((all, found)) = read_limits(&cfg, allow_remote) else { return };
         let seen = |id: &str| all.iter().find(|p| p.id == id).map(|p| p.seen);
         let asks = [(Who::Claude, cfg.claude && cfg.ask_claude, seen("claude")), (Who::Codex, cfg.codex && cfg.ask_codex, seen("codex"))];
         // Nobody waits for the answers.
@@ -554,7 +668,7 @@ pub fn limits(link: &Link, cfg: &Ai, by: Audience) {
     });
 }
 /// Reads the limits the tools left on this computer, and whatever else the settings name. `None` if somebody signed in meanwhile.
-fn read_limits(cfg: &Ai) -> Option<(Vec<Plan>, Found)> {
+fn read_limits(cfg: &Ai, allow_remote: bool) -> Option<(Vec<Plan>, Found)> {
     let app = claude_app_file();
     let claude = app.is_some();
     let mut all = vec![];
@@ -597,7 +711,17 @@ fn read_limits(cfg: &Ai) -> Option<(Vec<Plan>, Found)> {
     all.extend(t3);
     all.extend(orca.into_iter().flatten());
     for s in &cfg.sources {
-        let own = if s.starts_with("https://") || s.starts_with("http://") { vec![] } else { os::util::read(s).map(|t| usage::own(&t, s, age(s.as_ref()).unwrap_or(0))).unwrap_or_default() };
+        let own = if s.starts_with("https://") {
+            if allow_remote {
+                os::web::get(s).ok().map(|t| usage::own(&t, s, os::util::now())).unwrap_or_default()
+            } else {
+                vec![]
+            }
+        } else if s.starts_with("http://") {
+            vec![]
+        } else {
+            os::util::read(s).map(|t| usage::own(&t, s, age(s.as_ref()).unwrap_or(0))).unwrap_or_default()
+        };
         found.own.push(own.len());
         all.extend(own);
     }
@@ -703,20 +827,26 @@ fn codex(root: PathBuf, since: Option<i64>) -> Option<Plan> {
 static LOOK: AtomicU64 = AtomicU64::new(0);
 /// The longer side of the small picture of a desktop.
 const SMALL: f32 = 480.0;
-/// `screens`: all with a bar, the main one first, as id, x, y, width, height. `blur`: whether the glass needs pictures too.
-pub fn wallpaper(link: &Link, screens: Vec<(isize, i32, i32, i32, i32)>, blur: bool) {
+/// `screens`: all with a bar, the main one first, as id, x, y, width, height.
+/// `blur`: whether wallpaper-backed glass needs blurred copies. `need_desktops`: whether `Island::Wallpaper` needs 480px previews.
+pub fn wallpaper(link: &Link, screens: Vec<(isize, i32, i32, i32, i32)>, blur: bool, need_desktops: bool) {
     let link = link.clone();
     let turn = LOOK.fetch_add(1, SeqCst) + 1;
     thread("wallpaper", move || {
         let (mut small, mut accent, mut blurred) = (vec![], None, vec![]);
-        for (id, x, y, w, h) in screens {
+        for (idx, (id, x, y, w, h)) in screens.into_iter().enumerate() {
             let now = os::wallpaper::current(x + w / 2, y + h / 2);
-            let k = SMALL / w.max(h).max(1) as f32;
-            let p = os::wallpaper::pixels(&now, ((w as f32 * k) as u32).max(1), ((h as f32 * k) as u32).max(1));
-            if small.is_empty() {
-                accent = smooth_core::color::accent(&p.rgba());
+            if need_desktops || idx == 0 {
+                let target = if need_desktops { SMALL } else { 192.0 };
+                let k = target / w.max(h).max(1) as f32;
+                let p = os::wallpaper::pixels(&now, ((w as f32 * k) as u32).max(1), ((h as f32 * k) as u32).max(1));
+                if idx == 0 {
+                    accent = smooth_core::color::accent(&p.rgba());
+                }
+                if need_desktops {
+                    small.push((id, p));
+                }
             }
-            small.push((id, p));
             if blur {
                 let mut p = os::wallpaper::pixels(&now, (w / 8).max(1) as u32, (h / 8).max(1) as u32);
                 p.blur(9);

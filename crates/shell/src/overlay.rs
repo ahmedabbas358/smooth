@@ -705,7 +705,7 @@ impl Overlay {
             }
         }
         if shut {
-            self.freshen();
+            self.freshen(smooth_core::memory::freshen_ms(st.cfg.privacy.low_ram, st.cfg.privacy.eco_cpu));
         }
         for (i, s) in old {
             note(s.glass.pop_out(motion.popover()));
@@ -1258,7 +1258,7 @@ impl Overlay {
             if !self.kept_off {
                 self.lift_up(self.input);
             }
-        } else if was == Side::Gone {
+        } else if was == Side::Gone || self.out || self.hide_at.is_some() {
             self.wake();
         }
         self.mask(st);
@@ -1406,6 +1406,9 @@ impl Overlay {
             self.reach = deep;
             let r = strip_rect(&self.m, self.edge, deep);
             win::place(self.show, r.left, r.top, r.right - r.left, r.bottom - r.top);
+            if !self.out && self.side != Side::Gone && self.guest == 0 && !smooth_platform::wins::is_topmost(self.show) {
+                self.lift_up(self.show);
+            }
         }
     }
     /// Cover no more of the screen than what is drawn needs. Whoever lets you pick a window, like the Snipping Tool,
@@ -1429,15 +1432,15 @@ impl Overlay {
     }
 
     /// What was open is gone, but the blur of the islands may still be the one from before.
-    fn freshen(&self) {
-        if matches!(self.style.backdrop, Backdrop::Live) {
+    fn freshen(&self, ms: u64) {
+        if ms > 0 && matches!(self.style.backdrop, Backdrop::Live) {
             for (_, s) in &self.bar {
-                let _ = s.glass.freshen();
+                let _ = s.glass.freshen_for(ms);
             }
         }
     }
     /// Finish what was scheduled. Returns when to look again.
-    pub fn tick(&mut self, now: Instant) -> Option<Instant> {
+    pub fn tick(&mut self, now: Instant, freshen_ms: u64) -> Option<Instant> {
         let mut next: Option<Instant> = None;
         let mut soon = |t: Option<Instant>| {
             if let Some(t) = t {
@@ -1465,7 +1468,7 @@ impl Overlay {
             keep
         });
         if gone {
-            self.freshen();
+            self.freshen(freshen_ms);
         }
         if self.thumbs_at.is_some_and(|t| now >= t) {
             self.thumbs_at = None;
@@ -1484,12 +1487,29 @@ impl Overlay {
         soon(self.fading_drags.iter().map(|f| f.1).min());
         if self.hide_at.is_some_and(|t| now >= t) {
             self.hide_at = None;
-            self.out = true;
-            win::visible(self.show, false);
+            // Never hide `show` if the bar has already transitioned back into view.
+            if self.side == Side::Gone {
+                self.out = true;
+                win::visible(self.show, false);
+            }
         }
         soon(self.hide_at);
         soon(self.fit(now));
         next
+    }
+    /// Watchdog against silent disappearance: clears stale invisible `guest` windows and
+    /// guarantees `show` and `input` remain visible and topmost whenever the bar is active.
+    pub fn ensure_topmost(&mut self) {
+        if self.guest != 0 && !smooth_platform::wins::visible(self.guest) {
+            self.guest = 0;
+        }
+        if self.side != Side::Gone {
+            if self.out || !smooth_platform::wins::visible(self.show) {
+                self.wake();
+            } else if self.guest == 0 && (!smooth_platform::wins::is_topmost(self.show) || !smooth_platform::wins::is_topmost(self.input)) {
+                self.raise();
+            }
+        }
     }
     pub fn raise(&self) {
         if !self.out {
@@ -1500,7 +1520,8 @@ impl Overlay {
         }
     }
     fn lift_up(&self, h: isize) {
-        if self.guest != 0 && smooth_platform::wins::exists(self.guest) {
+        // Tray menus and flyouts often keep a hidden HWND alive; only yield Z-order while visible.
+        if self.guest != 0 && smooth_platform::wins::visible(self.guest) {
             win::below(h, self.guest);
         } else {
             win::raise(h);

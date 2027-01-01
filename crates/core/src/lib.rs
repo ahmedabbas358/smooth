@@ -1,5 +1,6 @@
 //! Everything the shell decides without asking Windows. All of it is unit-tested.
 pub mod agents;
+pub mod ai_apps;
 pub mod applist;
 pub mod banner;
 pub mod blink;
@@ -29,6 +30,7 @@ pub mod looks;
 pub mod lyrics;
 pub mod memory;
 pub mod night;
+pub mod online;
 pub mod qr;
 pub mod quickadd;
 pub mod release;
@@ -44,6 +46,7 @@ pub mod toast;
 pub mod tray_menu;
 pub mod usage;
 pub mod wheel;
+pub mod widgets;
 
 pub use smooth_shapes::{color, geom, rect, Rect};
 

@@ -18,7 +18,19 @@ pub(super) fn plans(v: &Value, from: &str, seen: i64) -> Vec<Plan> {
         return groups.iter().filter_map(|g| antigravity(g, from, seen)).collect();
     }
     let router = |d: &Value| account("OpenRouter", Money::new(num(d, &["total_credits"])? - num(d, &["total_usage"])?, "USD"));
-    v.get("data").and_then(router).into_iter().collect()
+    if let Some(p) = v.get("data").and_then(router) {
+        return vec![p];
+    }
+    let raw = v.to_string();
+    if let Some(mut p) = crate::ai_apps::parse_cursor_usage(&raw, seen) {
+        p.id = format!("{from}#cursor");
+        return vec![p];
+    }
+    if let Some(mut p) = crate::ai_apps::parse_windsurf_usage(&raw, seen) {
+        p.id = format!("{from}#windsurf");
+        return vec![p];
+    }
+    vec![]
 }
 /// One of the groups of models Antigravity has limits for, as `agy usage --json` prints them.
 fn antigravity(group: &Value, from: &str, seen: i64) -> Option<Plan> {

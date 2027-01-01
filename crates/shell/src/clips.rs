@@ -197,7 +197,8 @@ impl App {
             !smooth_core::memory::is_transient_image(k, clips_open, notes_open, wall_open)
         });
         if icons.len() > cap {
-            icons.retain(|k, _| smooth_core::memory::is_pinned_cache_key(k) || shot.as_ref() == Some(k));
+            let tasks = &self.st.tasks;
+            icons.retain(|k, _| smooth_core::memory::is_pinned_cache_key(k) || shot.as_ref() == Some(k) || tasks.iter().any(|t| t.id == *k));
         }
         if icons.len() < before {
             icons.shrink_to_fit();

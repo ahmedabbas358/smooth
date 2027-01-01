@@ -421,7 +421,8 @@ impl Live {
         let Some(v) = &self.badge else { return Ok(()) };
         if new || self.sprite.badge != s.badge || self.sprite.r.w != s.r.w || v.stale() {
             let (k, at) = (cx.scale, b.place(s.r));
-            v.paint(at.w, at.h, k * 2.0, |p| b.draw(p, p.area()))?;
+            let more = if smooth_core::memory::icon_oversample(cx.st.cfg.bar.magnify, cx.st.cfg.privacy.low_ram, cx.st.cfg.privacy.eco_cpu) { 2.0 } else { 1.0 };
+            v.paint(at.w, at.h, k * more, |p| b.draw(p, p.area()))?;
             v.stretch()?;
             v.visual.SetSize(Vector2 { X: at.w * k, Y: at.h * k })?;
             v.visual.SetOffset(Vector3 { X: ((at.x - s.r.x) * k).round(), Y: ((at.y - s.r.y) * k).round(), Z: 0.0 })?;
@@ -780,8 +781,8 @@ impl Page {
                     }
                     let (holder, l) = live.pic.as_ref().unwrap();
                     if fresh || changed || l.stale() {
-                        // Twice the pixels where the picture may grow.
-                        let more = if s.magnify { 2.0 } else { 1.0 };
+                        // Oversample only when magnification is actually active and eco/low-RAM mode allows it.
+                        let more = if s.magnify && smooth_core::memory::icon_oversample(cx.st.cfg.bar.magnify, cx.st.cfg.privacy.low_ram, cx.st.cfg.privacy.eco_cpu) { 2.0 } else { 1.0 };
                         l.paint(s.r.w, s.r.h, k * more, |p| {
                             let a = p.area();
                             draw_sprite(p, &cx.st.pal, &s.draw, a)

@@ -69,6 +69,20 @@ pub enum Grab {
     Beside,
     /// The settings, taken where there is nothing to click: where the pointer was, and how far from the middle they were.
     Sheet((f32, f32), (f32, f32)),
+    /// Pressed on a persistent desktop widget (click, right-click menu, or start drag/resize).
+    WidgetPress {
+        win: isize,
+        top: bool,
+        id: String,
+        place: Option<Place>,
+        button: Button,
+        x: f32,
+        y: f32,
+        rect: Rect,
+        zone: smooth_core::widgets::HitZone,
+    },
+    /// Actively dragging or resizing a persistent desktop widget.
+    WidgetDrag(crate::widgets_host::WidgetDrag),
 }
 
 /// Where something from another program can go when it rests on something of the bar.
@@ -143,6 +157,10 @@ impl App {
                 if matches!(self.grab, Grab::None) && !self.run.hands_off && !self.dropping {
                     if let Some(n) = self.index(h) {
                         self.point(n, None);
+                    } else if self.widgets.as_ref().is_some_and(|w| w.owns_input(h).is_some()) {
+                        if let Some(w) = &mut self.widgets {
+                            w.hover(&self.st, self.motion, None);
+                        }
                     }
                 }
             }
@@ -181,6 +199,51 @@ impl App {
         self.after(Tick::Reveal, 30);
     }
     fn moved(&mut self, h: isize, sx: i32, sy: i32) {
+        if let Some(top) = self.widgets.as_ref().and_then(|w| w.owns_input(h)) {
+            self.last = (sx, sy);
+            let (x, y) = self.widgets.as_ref().unwrap().desktop_point(sx, sy);
+            match &self.grab {
+                Grab::None => {
+                    if let Some(w) = &mut self.widgets {
+                        let hit = w.hit(top, x, y).map(|(id, _, place)| (top, id, place));
+                        w.hover(&self.st, self.motion, hit);
+                    }
+                }
+                Grab::WidgetPress { win, id, button: Button::Left, x: px, y: py, rect, zone, .. } if *win == h => {
+                    if (x - px).hypot(y - py) > 4.0 && matches!(zone, smooth_core::widgets::HitZone::Header | smooth_core::widgets::HitZone::Resize) {
+                        let drag = crate::widgets_host::WidgetDrag { id: id.clone(), resizing: *zone == smooth_core::widgets::HitZone::Resize, start_pointer: (*px, *py), start_rect: *rect };
+                        if let Some(r) = self.widgets.as_ref().map(|w| w.apply_drag(&self.st, &drag, x, y)) {
+                            if let Some(item) = self.st.cfg.widgets.widget_mut(&drag.id) {
+                                item.x = r.x;
+                                item.y = r.y;
+                                if drag.resizing {
+                                    item.w = r.w;
+                                    item.h = r.h;
+                                }
+                                self.dirty |= topic::VIEW;
+                            }
+                        }
+                        self.grab = Grab::WidgetDrag(drag);
+                    }
+                }
+                Grab::WidgetDrag(drag) => {
+                    let drag = drag.clone();
+                    if let Some(r) = self.widgets.as_ref().map(|w| w.apply_drag(&self.st, &drag, x, y)) {
+                        if let Some(item) = self.st.cfg.widgets.widget_mut(&drag.id) {
+                            item.x = r.x;
+                            item.y = r.y;
+                            if drag.resizing {
+                                item.w = r.w;
+                                item.h = r.h;
+                            }
+                            self.dirty |= topic::VIEW;
+                        }
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
         let Some(n) = self.index(h) else { return };
         let pos = (sx, sy);
         self.last = pos;
@@ -289,7 +352,7 @@ impl App {
                 }
             }
             Grab::Island(i, grip) => self.drag_island(n, *i, at - grip),
-            Grab::Window | Grab::Beside => {}
+            Grab::Window | Grab::Beside | Grab::WidgetPress { .. } | Grab::WidgetDrag(_) => {}
             Grab::Tray => self.drag_tray(),
             Grab::Sheet(from, was) => {
                 let by = (was.0 + x - from.0, was.1 + y - from.1);
@@ -632,6 +695,25 @@ impl App {
     }
 
     fn press(&mut self, h: isize, button: Button, sx: i32, sy: i32) {
+        if let Some(top) = self.widgets.as_ref().and_then(|w| w.owns_input(h)) {
+            if self.shown.menu.is_some() {
+                self.leave_menu();
+            }
+            let Some((x, y, id, r, place, zone)) = self.widgets.as_ref().and_then(|w| {
+                let (x, y) = w.desktop_point(sx, sy);
+                let (id, r, place) = w.hit(top, x, y)?;
+                let zone = w.zone(&self.st, &id, r, x, y);
+                Some((x, y, id, r, place, zone))
+            }) else {
+                return;
+            };
+            if let Some(w) = &mut self.widgets {
+                w.hover(&self.st, self.motion, Some((top, id.clone(), place)));
+            }
+            win::capture(Some(h));
+            self.grab = Grab::WidgetPress { win: h, top, id, place, button, x, y, rect: r, zone };
+            return;
+        }
         let Some(n) = self.index(h) else { return };
         self.dropping = false;
         if matches!(self.grab, Grab::Window | Grab::Tray | Grab::Start { .. }) {
@@ -786,6 +868,55 @@ impl App {
     }
 
     fn release(&mut self, h: isize, button: Button, sx: i32, sy: i32) {
+        if let Some(top) = self.widgets.as_ref().and_then(|w| w.owns_input(h)) {
+            let (x, y, monitor) = {
+                let w = self.widgets.as_ref().unwrap();
+                let (x, y) = w.desktop_point(sx, sy);
+                (x, y, w.m.id)
+            };
+            let grab = std::mem::replace(&mut self.grab, Grab::None);
+            win::capture(None);
+            match grab {
+                Grab::WidgetDrag(drag) => {
+                    if let Some(r) = self.widgets.as_ref().map(|w| w.apply_drag(&self.st, &drag, x, y)) {
+                        let id = drag.id.clone();
+                        let resizing = drag.resizing;
+                        self.set(|c| {
+                            if let Some(item) = c.widgets.widget_mut(&id) {
+                                item.x = r.x;
+                                item.y = r.y;
+                                if resizing {
+                                    item.w = r.w;
+                                    item.h = r.h;
+                                }
+                            }
+                        });
+                    }
+                }
+                Grab::WidgetPress { win, top: pt, id, place, button: b, .. } if win == h && b == button => match button {
+                    Button::Right => {
+                        self.open_menu(What::Menu(Menu::DeskWidget(id)), monitor, x, y);
+                    }
+                    Button::Left => {
+                        let still = self.widgets.as_ref().and_then(|w| w.hit(top, x, y));
+                        if let (Some((hid, _, hplace)), Some(p)) = (still, place) {
+                            if hid == id && hplace == Some(p) {
+                                if let Some((act, from)) = self.widgets.as_ref().and_then(|w| w.spot(pt, &id, p)).map(|(s, r)| (s.act.clone(), r)) {
+                                    self.act(act, At { monitor, slot: Slot::Pop, from, x, y });
+                                }
+                            }
+                        }
+                    }
+                    Button::Middle => {}
+                },
+                _ => {}
+            }
+            if let Some(w) = &mut self.widgets {
+                let hit = w.hit(top, x, y).map(|(id, _, place)| (top, id, place));
+                w.hover(&self.st, self.motion, hit);
+            }
+            return;
+        }
         let Some(n) = self.index(h) else { return };
         // A fast drag can arrive as a press and a release without an intervening move.
         if matches!(self.grab, Grab::Window | Grab::Tray | Grab::Start { .. } | Grab::Press { pin: Some(_), button: Button::Left, .. }) {
@@ -904,7 +1035,11 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Grab::Tray => self.drop_tray(true),
-            Grab::Text(..) | Grab::Sheet(..) | Grab::Scroll(..) | Grab::Rim(..) | Grab::Beside => {}
+            Grab::WidgetDrag(_) => {
+                self.unsaved.config = true;
+                self.after(Tick::Save, 400);
+            }
+            Grab::WidgetPress { .. } | Grab::Text(..) | Grab::Sheet(..) | Grab::Scroll(..) | Grab::Rim(..) | Grab::Beside => {}
         }
     }
 
@@ -960,6 +1095,7 @@ impl App {
             Slide::Shadows => self.set(|c| c.look.shadows = (v * 20.0).round() * 5.0),
             Slide::Corners => self.set(|c| c.look.corners = (v * 20.0).round() * 5.0),
             Slide::IconSize => self.set(|c| c.bar.icon_size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round()),
+            Slide::WidgetOpacity => self.set(|c| c.widgets.opacity = ((0.30 + 0.70 * v) * 20.0).round() / 20.0),
         }
     }
     fn slide_end(&mut self, s: &Slide) {

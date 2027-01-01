@@ -57,6 +57,8 @@ pub enum What {
     Tip(String),
     /// A notification on a card in a corner of the screen.
     Note,
+    /// A persistent widget card placed on the desktop (by widget id).
+    DeskWidget(String),
     Settings(Page),
     Welcome(u8),
 }
@@ -123,6 +125,8 @@ pub enum Menu {
     Tray(Option<u32>, String),
     /// The virtual desktops.
     Desktops,
+    /// Right-click control menu for a persistent desktop widget.
+    DeskWidget(String),
     /// One from the list of those that take the most, and the question before it is ended. The list may look different by then.
     Program(os::stats::Process),
     End(os::stats::Process),
@@ -135,6 +139,8 @@ pub enum Page {
     Bar,
     /// What the islands are and show.
     Islands,
+    /// Persistent desktop widgets and workspace presets.
+    Widgets,
     /// Their icons on the bar, their windows and the switching between them.
     Apps,
     Home,
@@ -148,8 +154,23 @@ pub enum Page {
     About,
 }
 impl Page {
-    pub const ALL: [Page; 14] =
-        [Page::General, Page::Look, Page::Bar, Page::Islands, Page::Apps, Page::Home, Page::Quick, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub const ALL: [Page; 15] = [
+        Page::General,
+        Page::Look,
+        Page::Bar,
+        Page::Islands,
+        Page::Widgets,
+        Page::Apps,
+        Page::Home,
+        Page::Quick,
+        Page::Search,
+        Page::Alerts,
+        Page::Keys,
+        Page::Ai,
+        Page::Feeds,
+        Page::Privacy,
+        Page::About,
+    ];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -175,6 +196,10 @@ pub enum Field {
     Calendar,
     /// A file or address with limits.
     Limits,
+    /// An HTTPS RSS feed or website URL to monitor in the Online Hub.
+    OnlineSource,
+    /// Persistent text for the Quick Notes desktop widget.
+    WidgetNote,
     Name,
     /// What the pill says at rest.
     Words,
@@ -201,6 +226,7 @@ pub enum Slide {
     Recent,
     Distance,
     Size,
+    WidgetOpacity,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -399,6 +425,17 @@ pub enum Act {
     ColorPicker,
     TrimMemory,
     KeepAwake,
+    WidgetPreset(smooth_core::widgets::WidgetPreset),
+    WidgetToggle(smooth_core::widgets::WidgetKind),
+    WidgetPinTop(String),
+    WidgetLock(String),
+    WidgetCycleSize(String),
+    WidgetOpacity(String, f32),
+    WidgetHide(String),
+    WidgetRefresh(String),
+    RefreshAiApps,
+    RefreshOnline,
+    LaunchAi(String),
     Quit,
     RestartExplorer,
 }
@@ -734,6 +771,14 @@ pub struct State {
     pub habits: Habits,
     pub accounts: Vec<Plan>,
     pub found: crate::jobs::Found,
+    /// Detected AI programs on this PC (installed, running, local Ollama/LM Studio models).
+    pub ai_apps: Vec<smooth_core::ai_apps::AiApp>,
+    /// Live online hub feeds (RSS headlines, status pings, quotes, custom metrics).
+    pub online: smooth_core::online::OnlineData,
+    /// Smooth's own live resource telemetry for the <= 5% CPU/RAM budget indicator.
+    pub own_cpu: f32,
+    pub own_ram_bytes: u64,
+    pub total_ram_bytes: u64,
     pub github: Vec<(Date, u8, u32)>,
     pub update: Update,
     /// A small picture of the desktop of each screen.
@@ -935,6 +980,11 @@ impl State {
             habits: Default::default(),
             accounts: vec![],
             found: Default::default(),
+            ai_apps: vec![],
+            online: Default::default(),
+            own_cpu: 0.0,
+            own_ram_bytes: os::util::memory_bytes(),
+            total_ram_bytes: os::util::total_memory_bytes(),
             github: vec![],
             update: Update::default(),
             desktops: Default::default(),
@@ -1497,6 +1547,11 @@ impl State {
     pub fn unread(&self) -> usize {
         self.notes.len()
     }
+    /// Unified, prioritized AI tools on this PC merged with live limits and active agent sessions.
+    pub fn merged_ai_apps(&self) -> Vec<smooth_core::ai_apps::AiApp> {
+        let agents = self.agents.as_deref().unwrap_or(&[]);
+        smooth_core::ai_apps::merge_apps(self.ai_apps.clone(), &self.accounts, agents)
+    }
 }
 
 #[cfg(test)]
@@ -1615,10 +1670,10 @@ pub mod tests {
         st.cfg.bar.on_screen("tv", |s| (s.hide, s.without) = (Some(Hide::Always), vec![Island::Status]));
         st.only = Some("tv".into());
         assert_eq!((st.hide_on(1), st.hide_on(2), st.only().map(|d| d.monitor)), (Hide::Never, Hide::Always, Some(2)));
-        assert_eq!((st.islands_on(1).count(), st.islands_on(2).count()), (7, 6));
+        assert_eq!((st.islands_on(1).count(), st.islands_on(2).count()), (6, 5));
         // Alone, a screen without a clock would be the only one there is.
         st.displays.remove(0);
-        assert_eq!((st.hide_on(2), st.islands_on(2).count(), st.only()), (Hide::Never, 7, None));
+        assert_eq!((st.hide_on(2), st.islands_on(2).count(), st.only()), (Hide::Never, 6, None));
     }
     #[test]
     fn the_calendar_turns_by_what_it_shows() {

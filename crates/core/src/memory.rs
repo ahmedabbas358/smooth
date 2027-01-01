@@ -1,19 +1,24 @@
-//! Memory budget, cache eviction policies, and formatting helpers for ultra-low RAM operation.
+//! Memory and CPU budget policies, adaptive polling cadence, and formatting helpers
+//! engineered to keep Smooth well under 5% RAM and 5% CPU usage.
 
 /// Typical combined private RAM of Windows 11's native shell components
 /// (explorer.exe + StartMenuExperienceHost + SearchHost + ShellExperienceHost + Widgets).
 pub const WINDOWS_SHELL_BASELINE_MB: f32 = 320.0;
 
+/// Target upper bounds for Smooth's own resource footprint.
+pub const MAX_CPU_PERCENT_TARGET: f32 = 5.0;
+pub const MAX_RAM_PERCENT_TARGET: f32 = 5.0;
+
 /// Icon cache caps. Lower caps drastically cut resident bitmap memory in long sessions.
-pub const MAX_ICONS_LOW_RAM: usize = 96;
-pub const MAX_ICONS_NORMAL: usize = 256;
+pub const MAX_ICONS_LOW_RAM: usize = 84;
+pub const MAX_ICONS_NORMAL: usize = 220;
 
 /// Delay (ms) after closing a panel before releasing temporary surfaces and caches.
-pub const TRIM_DELAY_LOW_RAM_MS: u64 = 2_000;
-pub const TRIM_DELAY_NORMAL_MS: u64 = 5_000;
+pub const TRIM_DELAY_LOW_RAM_MS: u64 = 1_500;
+pub const TRIM_DELAY_NORMAL_MS: u64 = 4_500;
 
 /// Minimum user idle seconds before background stat polling slows down or pauses.
-pub const IDLE_PAUSE_SECS: u32 = 120;
+pub const IDLE_PAUSE_SECS: u32 = 90;
 
 /// Returns the icon cache limit for the current memory profile.
 pub const fn icon_cap(low_ram: bool) -> usize {
@@ -21,6 +26,74 @@ pub const fn icon_cap(low_ram: bool) -> usize {
         MAX_ICONS_LOW_RAM
     } else {
         MAX_ICONS_NORMAL
+    }
+}
+
+/// Number of background icon-loading worker threads to spawn.
+pub const fn loader_threads(low_ram: bool, eco_cpu: bool) -> usize {
+    if low_ram || eco_cpu {
+        2
+    } else {
+        4
+    }
+}
+
+/// Whether bar icon sprites should render at 2x oversampling (only needed when magnification is active
+/// and neither low-RAM nor eco-CPU mode is enabled).
+pub const fn icon_oversample(magnify: bool, low_ram: bool, eco_cpu: bool) -> bool {
+    magnify && !low_ram && !eco_cpu
+}
+
+/// Whether continuous WASAPI audio-spectrum FFT animations should run in the background.
+/// Disabled in eco-CPU / low-RAM / battery-saver mode to keep background CPU near 0%.
+pub const fn allow_live_wave(eco_cpu: bool, low_ram: bool, saving: bool) -> bool {
+    !eco_cpu && !low_ram && !saving
+}
+
+/// Duration (ms) for DWM backdrop refresh animation after a panel closes.
+/// `0` skips the 60–144 FPS DWM re-blur storm completely.
+pub const fn freshen_ms(low_ram: bool, eco_cpu: bool) -> u64 {
+    if low_ram || eco_cpu {
+        0
+    } else {
+        180
+    }
+}
+
+/// Adaptive polling interval (ms) for hardware stats (CPU/RAM/GPU/Disk/Net).
+/// Slows down automatically in eco mode to stay well under 5% CPU.
+pub const fn stats_interval_ms(eco_cpu: bool, low_ram: bool, panel_open: bool, widget_only: bool) -> u64 {
+    if panel_open {
+        if eco_cpu {
+            2_000
+        } else {
+            1_500
+        }
+    } else if eco_cpu || low_ram {
+        if widget_only {
+            4_000
+        } else {
+            3_500
+        }
+    } else if widget_only {
+        3_000
+    } else {
+        2_000
+    }
+}
+
+/// Adaptive interval (ms) for window-visibility / fullscreen watchdog (`Tick::Look`).
+pub const fn look_interval_ms(eco_cpu: bool, any_covered_or_hidden: bool) -> u64 {
+    if any_covered_or_hidden {
+        if eco_cpu {
+            2_500
+        } else {
+            1_500
+        }
+    } else if eco_cpu {
+        4_000
+    } else {
+        2_500
     }
 }
 
@@ -63,6 +136,29 @@ pub fn format_mb(bytes: u64) -> String {
     }
 }
 
+/// Formats Smooth's own CPU percentage cleanly (`"0.4%"`, `"1.8%"`).
+pub fn format_cpu(pct: f32) -> String {
+    let v = if pct.is_finite() { pct.clamp(0.0, 100.0) } else { 0.0 };
+    if v < 10.0 {
+        format!("{v:.1}%")
+    } else {
+        format!("{v:.0}%")
+    }
+}
+
+/// Percentage of total physical system RAM consumed by this process.
+pub fn ram_percent(process_bytes: u64, total_bytes: u64) -> f32 {
+    if total_bytes == 0 {
+        return 0.0;
+    }
+    ((process_bytes as f64 / total_bytes as f64) * 100.0).clamp(0.0, 100.0) as f32
+}
+
+/// Whether both Smooth's CPU % and system RAM % are within the strict <= 5% target budget.
+pub fn within_budget(cpu_pct: f32, ram_pct: f32) -> bool {
+    cpu_pct <= MAX_CPU_PERCENT_TARGET && ram_pct <= MAX_RAM_PERCENT_TARGET
+}
+
 /// Computes estimated RAM savings compared to the Windows 11 native shell baseline.
 pub fn saved_vs_windows_mb(current_bytes: u64) -> f32 {
     let current_mb = current_bytes as f32 / (1024.0 * 1024.0);
@@ -93,9 +189,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn budgets_scale_with_low_ram_mode() {
+    fn budgets_scale_with_low_ram_and_eco_cpu_mode() {
         assert!(icon_cap(true) < icon_cap(false));
         assert!(trim_delay_ms(true) < trim_delay_ms(false));
+        assert!(loader_threads(true, true) < loader_threads(false, false));
+        assert!(!icon_oversample(true, true, false));
+        assert!(icon_oversample(true, false, false));
+        assert!(!allow_live_wave(true, false, false));
+        assert!(allow_live_wave(false, false, false));
+        assert_eq!(freshen_ms(true, true), 0);
+        assert!(stats_interval_ms(true, true, false, true) >= 3_500);
+        assert!(look_interval_ms(true, false) >= 4_000);
     }
 
     #[test]
@@ -112,9 +216,15 @@ mod tests {
     }
 
     #[test]
-    fn formats_mb_and_computes_windows_savings() {
+    fn formats_mb_cpu_and_checks_5_percent_budget() {
         assert_eq!(format_mb(15 * 1024 * 1024), "15.0 MB");
         assert_eq!(format_mb(5 * 1024 * 1024 + 512 * 1024), "5.50 MB");
+        assert_eq!(format_cpu(0.42), "0.4%");
+        assert_eq!(format_cpu(12.3), "12%");
+        let pct = ram_percent(24 * 1024 * 1024, 16 * 1024 * 1024 * 1024);
+        assert!(pct < 0.2);
+        assert!(within_budget(0.6, pct));
+        assert!(!within_budget(6.5, pct));
         assert!(saved_vs_windows_mb(20 * 1024 * 1024) > 290.0);
         assert!(saved_percent(16 * 1024 * 1024) >= 94);
         assert_eq!(saved_percent(400 * 1024 * 1024), 0);

@@ -177,8 +177,10 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             }
             v.extend([
                 i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
-                i(g::SHIELD, tr("Privacy & memory"), Act::Open(What::Settings(Page::Privacy))),
+                i(g::ISLANDS, tr("Desktop widgets"), Act::Open(What::Settings(Page::Widgets))),
                 i(g::ISLANDS, tr("What is on the bar"), Act::Open(What::Settings(Page::Islands))),
+                i(g::SHIELD, tr("Performance & privacy"), Act::Open(What::Settings(Page::Privacy))),
+                i(if st.cfg.online.enabled { g::CHECK } else { g::GLOBE }, tr("Online mode"), Act::Set(std::rc::Rc::new(|c| c.online.enabled ^= true))),
                 None,
                 i(g::MEMORY, tr("Trim memory"), Act::TrimMemory),
                 i(if smooth_platform::power::is_awake() { g::CHECK } else { g::SUN }, tr("Keep awake"), Act::KeepAwake),
@@ -285,6 +287,32 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             }
             v.extend([i(g::TASK_VIEW, tr("Task View"), Act::TaskView), None, i(g::ISLANDS, tr("What is on the bar"), Act::Open(What::Settings(Page::Islands)))]);
             v
+        }
+        Menu::DeskWidget(id) => {
+            let Some(w) = st.cfg.widgets.widget(id) else { return vec![] };
+            let title = if w.title.is_empty() { tr(w.kind.label()).to_string() } else { w.title.clone() };
+            let top = w.layer == smooth_core::widgets::WidgetLayer::Top;
+            let size_label = super::desk_widgets::size_label(w.size);
+            let op_item = |pct: u32, val: f32| {
+                let active = (w.opacity - val).abs() < 0.08;
+                i(if active { g::CHECK } else { NONE }, &format!("{} {}%", tr("Opacity"), pct), Act::WidgetOpacity(id.clone(), val))
+            };
+            vec![
+                says(QUESTION, title),
+                None,
+                i(if top { g::UNPIN } else { g::PIN }, if top { tr("Pin to desktop") } else { tr("Pin on top") }, Act::WidgetPinTop(id.clone())),
+                i(if w.locked { g::CHECK } else { g::LOCK }, if w.locked { tr("Unlock position") } else { tr("Lock position") }, Act::WidgetLock(id.clone())),
+                i(g::APPS, &format!("{}: {}", tr("Widget size"), size_label), Act::WidgetCycleSize(id.clone())),
+                i(g::REFRESH, tr("Refresh"), Act::WidgetRefresh(id.clone())),
+                None,
+                op_item(65, 0.65),
+                op_item(85, 0.85),
+                op_item(94, 0.94),
+                op_item(100, 1.0),
+                None,
+                i(g::SETTINGS, tr("Manage desktop widgets"), Act::Open(What::Settings(Page::Widgets))),
+                bad(g::HIDE, tr("Hide widget"), Act::WidgetHide(id.clone())),
+            ]
         }
         Menu::Drive => {
             let bar = &st.cfg.bar;

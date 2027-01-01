@@ -375,7 +375,14 @@ impl Glass {
     /// Have all of it drawn again for a moment. Windows keeps the blur it has until something in front of
     /// it changes, even one that was made while other glass was open.
     pub fn freshen(&self) -> Result<()> {
-        fade(&self.veil, Some(1.0), 0.0, Duration::from_millis(1500), Duration::ZERO)
+        self.freshen_for(180)
+    }
+    /// Same with an explicit duration in milliseconds (`0` skips the animation to save GPU/CPU).
+    pub fn freshen_for(&self, ms: u64) -> Result<()> {
+        if ms == 0 {
+            return Ok(());
+        }
+        fade(&self.veil, Some(1.0), 0.0, Duration::from_millis(ms), Duration::ZERO)
     }
     /// Only what is in it can be seen, because it lies on glass that is there for several.
     pub fn bare(&self, on: bool, time: Duration) -> Result<()> {
