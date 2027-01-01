@@ -45,7 +45,7 @@ jobs:
       - name: It starts on a fresh Windows, without the Visual C++ runtime
         run: "! grep -aqi vcruntime140 target/release/smooth.exe"
       - name: Offline build contains no WinHTTP networking
-        run: "! grep -aqi winhttp target/release/smooth.exe"
+        run: "! grep -aqi 'winhttp\\.dll' target/release/smooth.exe"
       - run: mkdir out && cp target/release/smooth.exe "out/$FILE" && cd out && sha256sum -t "$FILE" > "$FILE.sha256"
         env:
           FILE: ${{ matrix.file }}

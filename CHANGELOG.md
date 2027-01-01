@@ -3,6 +3,12 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.7.5
+
+### Fixed
+
+- Refined the CI/Release offline binary check to verify absence of `winhttp.dll` rather than matching the privacy description text in the UI.
+
 ## 0.7.4
 
 ### Fixed

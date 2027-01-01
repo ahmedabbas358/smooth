@@ -50,7 +50,7 @@ jobs:
         run: "! grep -aqi vcruntime140 target/release/smooth.exe"
       - name: Offline build contains no WinHTTP networking
         shell: bash
-        run: "! grep -aqi winhttp target/release/smooth.exe"
+        run: "! grep -aqi 'winhttp\\.dll' target/release/smooth.exe"
       - uses: actions/upload-artifact@v4
         with:
           name: smooth-${{ matrix.arch }}
