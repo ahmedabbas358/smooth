@@ -450,7 +450,10 @@ fn plans_height(st: &State) -> f32 {
 }
 
 fn ai_panel_apps(st: &State) -> Vec<smooth_core::ai_apps::AiApp> {
-    st.merged_ai_apps().into_iter().filter(|a| a.installed || a.running || !a.models.is_empty() || !a.exe.is_empty()).collect()
+    if st.ai_apps.is_empty() {
+        return vec![];
+    }
+    st.merged_ai_apps().into_iter().filter(|a| st.ai_apps.iter().any(|d| d.id == a.id)).collect()
 }
 fn ai_tools_height(st: &State) -> f32 {
     let apps = ai_panel_apps(st);

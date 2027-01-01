@@ -258,7 +258,7 @@ mod tests {
     use smooth_platform::power::Battery;
     use smooth_platform::stats::{Disk, Stats};
     fn screen(w: f32, h: f32) -> (Ctx, State) {
-        use smooth_core::config::{Backing, Config, Island::*};
+        use smooth_core::config::{Backing, Config, Island::*, Meters};
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut cfg = Config::default();
         cfg.bar.order = vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai];
@@ -267,6 +267,8 @@ mod tests {
         cfg.bar.floating_panels = false;
         cfg.bar.distance = MARGIN;
         cfg.bar.backing = Backing::Off;
+        cfg.bar.magnify = true;
+        cfg.bar.meters = Meters::Full;
         cfg.bar.tray_arrow = false;
         (Ctx { apps: 0, monitor: 0, w, h }, State::new(cfg, look))
     }
