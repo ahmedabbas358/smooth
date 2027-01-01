@@ -126,7 +126,7 @@ fn no_words(ui: &mut Ui, list: Rect) {
     let st = ui.st;
     // Until there is an answer it only says whose words they are going to be.
     let title = if st.lyrics.is_some() { tr("No lyrics for this song") } else { st.track.as_ref().map_or("", |t| &t.title) };
-    ui.empty(list, g::TEXT, title, tr("They come from lrclib.net"));
+    ui.empty(list, g::TEXT, title, tr("Offline build: online lyrics are disabled"));
 }
 
 pub fn draw(ui: &mut Ui) {

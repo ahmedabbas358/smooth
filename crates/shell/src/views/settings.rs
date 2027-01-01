@@ -1,11 +1,9 @@
 //! Settings. Each page is a list of rows; every change applies at once.
 use super::bar::{limit, utc};
 use super::welcome::mark;
-use crate::ask::{Outcome, Who};
 use crate::state::*;
 use crate::ui::*;
 use smooth_core::config::*;
-use smooth_core::date::minutes;
 use smooth_core::i18n::{capital, english, percent, plural, tr, weekday_alone};
 use smooth_core::release::Version;
 use smooth_core::search::mentions;
@@ -66,14 +64,16 @@ pub fn draw(ui: &mut Ui, p: Page) {
         ui.p.icon(gl, q.cut_left(18.0), 15.0, if on { c.accent } else { c.dim });
         q.cut_left(11.0);
         ui.text(name, q, 13.0, if on { 600 } else { 400 }, c.text);
-        if x == Page::About && ui.st.update.newer().is_some() {
-            ui.p.circle(r.right() - 14.0, r.cy(), 3.5, c.accent);
-        }
     }
     ui.p.fill(rect(a.x, a.y + 16.0, 1.0, a.h - 32.0), 0.0, c.line);
     let mut a = a.inset(26.0, 16.0);
     let mut head = a.cut_top(42.0);
     ui.icon_button(head.cut_right(34.0).center(32.0, 32.0), g::CLOSE, tr("Close"), Act::Close);
+    let badge_label = tr("Offline mode");
+    let badge_w = ui.p.measure(badge_label, 11.5, 600) + 22.0;
+    let badge = head.cut_right(badge_w + 8.0).center(badge_w, 24.0);
+    ui.p.fill(badge, 12.0, c.card);
+    ui.center(badge_label, badge, 11.5, 600, c.accent);
     ui.text(if finding { tr("Find a setting") } else { page(p).1 }, head, 20.0, 600, c.text);
     a.cut_top(8.0);
     // Measure the page by laying it out without painting.
@@ -482,7 +482,17 @@ fn keys_of(p: Page) -> &'static [&'static str] {
         Page::Keys => &["general.win_key", "general.alt_tab", "general.media_keys", "general.clips_key", "general.search_key", "switcher.same_app"],
         Page::Ai => &["ai.t3", "ai.claude", "ai.codex", "ai.ask_claude", "ai.ask_codex", "ai.orca", "ai.number", "ai.both", "ai.count", "ai.detail", "ai.grouped", "ai.warn"],
         Page::Feeds => &["weather.units", "weather.air"],
-        Page::Privacy => &["feeds.clipboard", "feeds.skip_secrets", "feeds.forget_days", "feeds.remember"],
+        Page::Privacy => &[
+            "feeds.clipboard",
+            "feeds.skip_secrets",
+            "feeds.forget_days",
+            "feeds.remember",
+            "privacy.allow_web_links",
+            "privacy.low_ram",
+            "privacy.trim_interval_secs",
+            "privacy.clear_clips_on_exit",
+            "privacy.pause_when_idle",
+        ],
         Page::About => &["general.updates"],
     }
 }
@@ -904,7 +914,6 @@ fn pill(l: &mut List) {
         l.toggle(tr("Keys for the music"), tr("Previous, pause and next while you point at the pill"), cfg.pill.keys, |c| c.pill.keys ^= true);
         l.toggle(tr("How far the song is"), tr("A thin line at the bottom of the pill"), cfg.pill.progress, |c| c.pill.progress ^= true);
         l.toggle(tr("The player on its own"), tr("A click on the music opens only the player instead of all of Home"), cfg.pill.player, |c| c.pill.player ^= true);
-        l.toggle(tr("Lyrics"), tr("Title and artist of what plays go to lrclib.net"), cfg.pill.lyrics, |c| c.pill.lyrics ^= true);
     }
     if st.bright.is_some() {
         l.toggle(tr("Brightness"), tr("The pill shows it instead of the Windows bubble"), cfg.pill.brightness, |c| c.pill.brightness ^= true);
@@ -1191,19 +1200,6 @@ fn keys(l: &mut List) {
     l.note(tr("While a window that runs as administrator is in front, Windows keeps these keys to itself."));
 }
 
-/// How it went when a program was asked for its limits.
-fn asked(o: Outcome, who: Who) -> String {
-    match o {
-        Outcome::None | Outcome::Limits => tr("Starts it for a moment now and then. That costs nothing from the limit"),
-        Outcome::Missing if who == Who::Claude => tr("Claude Code was not found on this computer"),
-        Outcome::Missing => tr("Codex was not found on this computer"),
-        Outcome::Old => tr("Your Claude Code is too old for this. Please update it"),
-        Outcome::Silent => return tr("{} did not answer. Smooth will try again").replace("{}", if who == Who::Claude { "Claude Code" } else { "Codex" }),
-        Outcome::Nothing => tr("It named no limits. Is it up to date and signed in with a plan?"),
-        Outcome::Spent => tr("Stopped until Smooth restarts, as asking was not free"),
-    }
-    .into()
-}
 fn ai(l: &mut List) {
     let st = l.ui.st;
     let cfg = &st.cfg;
@@ -1228,27 +1224,18 @@ fn ai(l: &mut List) {
         (true, true, _) => (Claude::Code, tr("Connected: limits update while you use it")),
         (true, _, true) => (Claude::App, tr("Claude Code also tells when limits start over")),
         (false, _, true) => (Claude::Off, tr("Nothing is read")),
-        // It is asked instead of connected.
-        (true, ..) if cfg.ai.ask_claude => (Claude::Code, tr("Reads your limits from Claude Code, never your account")),
-        _ => (Claude::Off, tr("Reads your limits from Claude Code, never your account")),
+        _ => (Claude::Off, tr("Reads your limits from local Claude files only")),
     };
     let mut ways = vec![(tr("Off"), Claude::Off), (tr("App"), Claude::App), ("Claude Code", Claude::Code)];
     ways.retain(|w| w.1 != Claude::App || st.found.claude);
     l.choose("Claude", sub, &ways.into_iter().map(|(n, c)| (n.to_string(), now == c, Act::Claude(c))).collect::<Vec<_>>());
-    l.toggle(tr("Ask Claude Code for its limits"), &asked(st.found.asked[Who::Claude as usize], Who::Claude), cfg.ai.claude && cfg.ai.ask_claude, |c| {
-        c.ai.ask_claude = !(c.ai.claude && c.ai.ask_claude);
-        c.ai.claude |= c.ai.ask_claude;
-    });
     l.toggle("Codex", tr("Reads what it writes down on this PC"), cfg.ai.codex, |c| {
         c.ai.codex ^= true;
-        c.ai.ask_codex &= c.ai.codex;
+        c.ai.ask_codex = false;
     });
-    l.toggle(tr("Ask Codex for its limits"), &asked(st.found.asked[Who::Codex as usize], Who::Codex), cfg.ai.codex && cfg.ai.ask_codex, |c| {
-        c.ai.ask_codex = !(c.ai.codex && c.ai.ask_codex);
-        c.ai.codex |= c.ai.ask_codex;
-    });
+    l.note(tr("Background CLI queries are disabled in this private offline build. Only local JSON files are read."));
     for (i, s) in cfg.ai.sources.iter().enumerate() {
-        let name = if s.starts_with("https://") { short_url(s) } else { smooth_platform::util::file_stem(s) };
+        let name = smooth_platform::util::file_stem(s);
         let sub = match st.found.own.get(i) {
             Some(0) => tr("No limits in there").to_string(),
             Some(n) => plural(*n as u64, "account with limits", "accounts with limits"),
@@ -1257,7 +1244,7 @@ fn ai(l: &mut List) {
         let gone = s.clone();
         l.button(&name, &sub, tr("Remove"), Act::Set(Rc::new(move |c| c.ai.sources.retain(|x| *x != gone))));
     }
-    l.field(tr("Something else"), tr("A JSON file or an https:// address"), Field::Limits, "C:\\…\\limits.json");
+    l.field(tr("Something else"), tr("A local JSON file on this PC"), Field::Limits, "C:\\…\\limits.json");
     l.button(tr("Example of such a file"), tr("Any program or script can write one"), tr("Copy"), Act::Copy(EXAMPLE.into()));
     if !st.accounts.is_empty() {
         l.section(tr("Accounts"));
@@ -1296,30 +1283,14 @@ fn ai(l: &mut List) {
 }
 
 fn feeds(l: &mut List) {
-    let st = l.ui.st;
-    let cfg = &st.cfg;
-    l.section(tr("Weather"));
-    match &cfg.weather.town {
-        Some(t) => l.button(&t.name, &t.region, tr("Remove"), Act::Set(Rc::new(|c| c.weather.town = None))),
-        None => {
-            l.field(tr("Town"), tr("Weather comes from Open-Meteo once you choose one"), Field::Town, tr("Search for a town"));
-            for t in st.towns.iter().take(6) {
-                l.button(&t.name, &t.region, tr("Choose"), Act::Town(t.clone()));
-            }
-            if st.towns.is_empty() {
-                l.button(tr("Where I am"), tr("Asks Windows once, to about a kilometre"), tr("Choose"), Act::Here);
-            }
-        }
-    }
-    l.pick(tr("Units"), "", picks!(cfg.weather.units, weather.units; "°C" => Units::Celsius, "°F" => Units::Fahrenheit));
-    if cfg.weather.town.is_some() {
-        l.toggle(tr("Air quality"), tr("With °C by the European index, with °F by the American one"), cfg.weather.air, |c| c.weather.air ^= true);
-    }
+    let cfg = &l.ui.st.cfg;
+    l.section(tr("Offline mode"));
+    l.note(tr("Online weather, geolocation, GitHub contributions, lyrics, and remote calendars are completely disabled in this private build."));
     l.section(tr("Calendars"));
     for (i, u) in cfg.feeds.calendars.iter().enumerate() {
         l.button(
             &short_url(u),
-            tr("Refreshes every half hour"),
+            tr("Local .ics calendar file"),
             tr("Remove"),
             Act::Set(Rc::new(move |c| {
                 if i < c.feeds.calendars.len() {
@@ -1328,15 +1299,31 @@ fn feeds(l: &mut List) {
             })),
         );
     }
-    l.field(tr("Add a calendar"), tr("Private .ics address from Google, Outlook or Apple"), Field::Calendar, "https://… or C:\\…ics");
-    l.note(tr("Holidays come the same way: from the .ics address of a calendar with those of your country."));
-    l.section(tr("Accounts"));
-    l.field("GitHub", tr("Shows public contributions of this user"), Field::Github, tr("User name"));
+    l.field(tr("Add a calendar"), tr("Local .ics file on this PC"), Field::Calendar, "C:\\…\\calendar.ics");
 }
 
 fn privacy(l: &mut List) {
     let st = l.ui.st;
     let cfg = &st.cfg;
+    l.section(tr("Offline shield"));
+    l.note(tr("Private local-only build: WinHTTP networking, geolocation, auto-updates, telemetry, and hidden CLI commands are completely removed."));
+    l.toggle(tr("Allow opening web links"), tr("Let clicking external links or web searches open your browser"), cfg.privacy.allow_web_links, |c| c.privacy.allow_web_links ^= true);
+    l.section(tr("Memory & performance"));
+    let mem_bytes = smooth_platform::util::memory_bytes();
+    let mem_title = if mem_bytes > 0 { tr("Memory usage: {}").replace("{}", &smooth_core::memory::format_mb(mem_bytes)) } else { tr("Memory usage").into() };
+    let mem_sub = if mem_bytes > 0 {
+        tr("{}% less RAM than Windows 11 shell").replace("{}", &smooth_core::memory::saved_percent(mem_bytes).to_string())
+    } else {
+        tr("Releases unused image caches, heaps, and working set").into()
+    };
+    l.button(&mem_title, &mem_sub, tr("Trim memory now"), Act::TrimMemory);
+    l.toggle(tr("Low-memory mode"), tr("Lighter glass, smaller icon cache, and automatic working-set trimming"), cfg.privacy.low_ram, |c| c.privacy.low_ram ^= true);
+    l.toggle(tr("Pause stats when idle"), tr("Stops CPU, RAM, GPU, and disk polling while you are away"), cfg.privacy.pause_when_idle, |c| c.privacy.pause_when_idle ^= true);
+    l.pick(
+        tr("Auto-trim interval"),
+        tr("How often idle memory is compacted in low-memory mode"),
+        picks!(cfg.privacy.trim_interval_secs, privacy.trim_interval_secs; "30s" => 30, "60s" => 60, "5m" => 300),
+    );
     l.section(tr("What stays here"));
     l.note(tr("There is no account and no tracking. Notes, clipboard and screen time live in one folder on this PC and are never sent anywhere."));
     l.note(tr("Login codes are forgotten when Smooth closes, unless you pin one. Notifications are only read while the home panel, the pill or login codes need them."));
@@ -1344,6 +1331,7 @@ fn privacy(l: &mut List) {
     if cfg.feeds.clipboard {
         l.toggle(tr("Leave out keys and tokens"), tr("Text that looks like an access key or a private key is not remembered"), cfg.feeds.skip_secrets, |c| c.feeds.skip_secrets ^= true);
     }
+    l.toggle(tr("Clear clipboard on exit"), tr("Removes non-pinned clipboard items when Smooth closes"), cfg.privacy.clear_clips_on_exit, |c| c.privacy.clear_clips_on_exit ^= true);
     // Things can also be dragged there while copying is not remembered.
     l.pick(tr("Forget copied things after"), tr("What you keep stays"), picks!(cfg.feeds.forget_days, feeds.forget_days; tr("Never") => 0, tr("1 day") => 1, tr("1 week") => 7, tr("1 month") => 30));
     l.pick(
@@ -1351,31 +1339,20 @@ fn privacy(l: &mut List) {
         &tr("And up to {} pictures").replace("{}", &Stash::pictures(cfg.feeds.remember).to_string()),
         picks!(cfg.feeds.remember, feeds.remember; "50" => 50, "150" => 150, "500" => 500),
     );
-    l.section(tr("What goes online"));
-    l.note(tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser."));
-    l.note(tr("Lyrics come from lrclib.net, also only if you switch them on. It is told the title and the artist of each song, once."));
+    l.button(tr("Clipboard history"), tr("Removes non-pinned entries immediately"), tr("Clear everything"), Act::StashClear);
+    l.section(tr("Your data"));
     l.button(tr("Your data"), "", tr("Open folder"), Act::Url(smooth_platform::util::data_dir().to_string_lossy().into_owned()));
-    l.button(tr("Settings in a file"), tr("For another PC or to be safe. The addresses of your calendars are in it too"), tr("Save…"), Act::KeepSettings);
+    l.button(tr("Settings in a file"), tr("For another PC or to be safe. Local settings only"), tr("Save…"), Act::KeepSettings);
     l.button(tr("Settings from a file"), tr("Takes the place of what is set now"), tr("Load…"), Act::LoadSettings);
 }
 
 fn about(l: &mut List) {
-    let st = l.ui.st;
-    let cfg = &st.cfg;
     l.section(smooth_core::APP);
-    let u = &st.update;
     let title = format!("{} {}", tr("Version"), Version::own());
-    let last = || u.looked.map_or(String::new(), |t| tr("looked at {}").replace("{}", &st.clock(minutes(t))));
-    match (&u.stage, u.newer()) {
-        (Stage::Fetching(_) | Stage::Ready, _) => drop(l.row(&title, tr("Fetching the new version"), 0.0)),
-        (_, Some(r)) => l.button(&title, &tr("Smooth {} is here").replace("{}", &r.version.to_string()), tr("See what is new"), Act::Open(What::Update)),
-        (Stage::Looking, _) => drop(l.row(&title, tr("Looking for a new version…"), 0.0)),
-        (Stage::Failed(e), _) => l.button(&title, e, tr("Look again"), Act::LookForUpdate),
-        (Stage::Rest, None) if u.looked.is_some() => l.button(&title, &format!("{} · {}", tr("This is the newest version"), last()), tr("Look again"), Act::LookForUpdate),
-        (Stage::Rest, None) => l.button(&title, "", tr("Look for a new one"), Act::LookForUpdate),
-    }
-    l.toggle(tr("Look for new versions"), tr("Asks GitHub a few times a day; nothing is installed by itself"), cfg.general.updates, |c| c.general.updates ^= true);
-    l.note(tr("Free software under the GPL 3.0 licence. An independent project, not connected with Microsoft."));
+    let mem_bytes = smooth_platform::util::memory_bytes();
+    let sub = if mem_bytes > 0 { format!("{} · {}", tr("Private offline build"), smooth_core::memory::format_mb(mem_bytes)) } else { tr("Private offline build").into() };
+    l.button(&title, &sub, tr("Trim memory now"), Act::TrimMemory);
+    l.note(tr("Free software under the GPL 3.0 licence. Custom offline local-only build with no external servers or automatic updates."));
     l.button(tr("Quit"), tr("The Windows taskbar comes back at once"), tr("Quit"), Act::Quit);
 }
 

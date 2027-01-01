@@ -3,6 +3,30 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.7.2
+
+### Security & Privacy
+
+- Removed `Win32_Networking_WinHttp`, `Devices_Geolocation`, and `Win32_System_JobObjects` at compile time.
+- Disabled the GitHub auto-updater, binary self-replacement, Discord release webhook script, remote weather/geocoding (Open-Meteo), remote lyrics (LRCLIB), and GitHub contributions fetching.
+- Restricted calendars (`.ics`) and custom AI limit sources (`.json`) to local files only, and enforced offline invariants in `Config::repair()`.
+- Removed hidden external CLI spawning (`claude.exe`, `codex.exe`, `wsl.exe`) and unused `platform/src/ask.rs`.
+- Gated external `http://`, `https://`, `webcal://`, and `ftp://` links behind `privacy.allow_web_links` (off by default).
+- Expanded clipboard secret detection (`sk-ant-`, `dop_v1_`, `sbp_`, `lin_api_`, `xoxe-`) and added optional clear-on-exit.
+
+### Memory & Performance
+
+- Added `smooth-core::memory` policy engine and live RAM readout (`memory_bytes()` / `trim_working_set()`).
+- Enabled **Low-memory mode** (`privacy.low_ram = true`) by default: lighter wallpaper glass instead of live DWM blur, tighter icon cache cap (`96` vs `500`), faster transient image eviction (`2s`), periodic idle working-set compaction, and idle stat-polling pause (`pause_when_idle = true`).
+
+### UI & UX
+
+- Rebuilt **Settings → Privacy** as an Offline Shield & Memory Control Center with live RAM readout, savings vs Windows 11 shell, and one-click **Trim memory now**.
+- Added a subtle **Offline mode** badge in the Settings header and a **Low-memory mode** toggle in the Welcome onboarding.
+- Added live Smooth RAM usage and a **Trim** button inside the Memory island panel.
+- Added complete Arabic translations for all new offline, privacy, and memory controls.
+- Added automated `winhttp` absence check and `workflow_dispatch` support to GitHub Actions workflows.
+
 ## 0.7.1
 
 ### Fixed

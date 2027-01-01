@@ -210,9 +210,7 @@ Windows refuses while a file is open, and the pill passes that on.
 Pointing at the music brings its keys, 140 ms later, so that a pointer passing by changes nothing. The pill keeps the width it had (`state::Keys`)
 until the pointer leaves, also when the next song has another title. Otherwise the keys and the neighbours would run away from the pointer.
 
-The words of a song (`core/lyrics.rs`) are off until somebody wants them. Then lrclib.net is asked once for each song, a little after it has begun,
-and what it says stays in memory. Only a recording of the same length is taken, or the words would come at the wrong time. A timer waits for the next
-line, and only while it can be seen. All lines share one width in the pill.
+The words of a song (`core/lyrics.rs`) are disabled in this private offline build: no requests are ever sent to external lyrics servers.
 
 ## Handing on the keyboard
 
@@ -473,8 +471,7 @@ themselves, such as `node_modules`, are left out.
 Plan limits are read, not asked for, unless the user wants it (below). `core/usage.rs` turns each source into the same accounts: the files T3 Code refreshes in
 `~/.t3/caches` (only the limits; the rest of those files is left alone), the sessions Codex writes down, what Claude Code hands to its status
 line, the history the Claude app keeps of its percentages (without when they start over; that is taken from another reading if one knows), the readings Orca keeps in `%APPDATA%\orca` (off at first; of each service only the account it read last), and files or addresses in a format of our own. A folder with such a file is watched, so that a change shows at once. The same account from two sources is one account, with the newer numbers. An
-account T3 Code has not refreshed for a day longer than the others is a leftover and is not shown. When its `desktop-settings.json` says that it
-works in WSL, `wsl.exe` reads the same files there, every five minutes at most and only while that distribution runs: looking must not start it. Numbers, bars and rings say what is left, unless the settings ask for what is used.
+account T3 Code has not refreshed for a day longer than the others is a leftover and is not shown. Hidden `wsl.exe` spawning is disabled in this private build, so only local Windows files are read. Numbers, bars and rings say what is left, unless the settings ask for what is used.
 
 Who has several accounts of Claude gives each a folder with `CLAUDE_CONFIG_DIR`, and the status line of each writes a file of its own, named after that
 folder. A session that waits keeps repeating the limits it heard last, so a reading only counts if it is not what the same session said before.

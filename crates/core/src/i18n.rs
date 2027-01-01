@@ -464,12 +464,76 @@ pub fn together(s: String) -> String {
     }
 }
 
+const AR_PRIVATE: &[(&str, &str)] = &[
+    ("Offline mode", "الوضع غير المتصل"),
+    ("Offline build: online lyrics are disabled", "نسخة خاصة غير متصلة: تم تعطيل كلمات الأغاني عبر الإنترنت"),
+    ("Location lookup is disabled", "تم تعطيل تحديد الموقع"),
+    ("Updates are disabled in this private build", "تم تعطيل التحديثات في هذه النسخة الخاصة"),
+    ("External link blocked", "تم حظر الرابط الخارجي"),
+    ("Allow web links in Settings → Privacy", "اسمح بفتح روابط الويب من الإعدادات ← الخصوصية"),
+    ("Offline shield", "الحماية دون إنترنت"),
+    (
+        "Private local-only build: WinHTTP networking, geolocation, auto-updates, telemetry, and hidden CLI commands are completely removed.",
+        "نسخة خاصة محلية بالكامل: تمت إزالة الاتصال بالشبكة (WinHTTP) وتحديد الموقع والتحديثات التلقائية والتتبع والأوامر المخفية بالكامل.",
+    ),
+    ("Allow opening web links", "السماح بفتح روابط الويب"),
+    ("Let clicking external links or web searches open your browser", "السماح بفتح الروابط الخارجية أو نتائج البحث في متصفحك"),
+    ("Memory & performance", "الذاكرة والأداء"),
+    ("Memory usage: {}", "استهلاك الذاكرة: {}"),
+    ("Memory usage", "استهلاك الذاكرة"),
+    ("{}% less RAM than Windows 11 shell", "أقل من واجهة Windows 11 بنسبة {}%"),
+    ("Releases unused image caches, heaps, and working set", "تحرير الصور المؤقتة والذاكرة غير المستخدمة"),
+    ("Trim memory now", "تحرير الذاكرة الآن"),
+    ("Memory trimmed", "تم تحرير الذاكرة"),
+    ("{} used · {}% less than Windows", "مستهلك {} · أقل من Windows بنسبة {}%"),
+    ("Unused caches released", "تم تحرير الذاكرة المؤقتة غير المستخدمة"),
+    ("Low-memory mode", "وضع الذاكرة المنخفضة"),
+    ("Lighter glass, smaller icon cache, and automatic working-set trimming", "تأثير زجاج أخف، وذاكرة أيقونات أصغر، وتحرير تلقائي للذاكرة"),
+    ("Pause stats when idle", "إيقاف الإحصاءات عند الخمول"),
+    ("Stops CPU, RAM, GPU, and disk polling while you are away", "إيقاف قراءة المعالج والذاكرة والقرص أثناء عدم الاستخدام"),
+    ("Auto-trim interval", "فترة التحرير التلقائي"),
+    ("How often idle memory is compacted in low-memory mode", "كل كم ثانية تُحرَّر الذاكرة في وضع الذاكرة المنخفضة"),
+    ("Clear clipboard on exit", "مسح الحافظة عند الإغلاق"),
+    ("Removes non-pinned clipboard items when Smooth closes", "يحذف عناصر الحافظة غير المثبتة عند إغلاق البرنامج"),
+    ("Clipboard history", "سجل الحافظة"),
+    ("Removes non-pinned entries immediately", "يحذف العناصر غير المثبتة فورًا"),
+    (
+        "Online weather, geolocation, GitHub contributions, lyrics, and remote calendars are completely disabled in this private build.",
+        "تم تعطيل الطقس عبر الإنترنت وتحديد الموقع ونشاط GitHub وكلمات الأغاني والتقويمات البعيدة بالكامل في هذه النسخة الخاصة.",
+    ),
+    ("Local .ics calendar file", "ملف تقويم .ics محلي"),
+    ("Local .ics file on this PC", "ملف .ics محلي على هذا الجهاز"),
+    ("Background CLI queries are disabled in this private offline build. Only local JSON files are read.", "تم تعطيل تشغيل أوامر CLI المخفية في هذه النسخة الخاصة. تُقرأ ملفات JSON المحلية فقط."),
+    ("A local JSON file on this PC", "ملف JSON محلي على هذا الجهاز"),
+    ("Reads your limits from local Claude files only", "يقرأ حدودك من ملفات Claude المحلية فقط"),
+    ("For another PC or to be safe. Local settings only", "لجهاز آخر أو كنسخة احتياطية. الإعدادات المحلية فقط"),
+    ("Private offline build", "نسخة خاصة غير متصلة"),
+    (
+        "Free software under the GPL 3.0 licence. Custom offline local-only build with no external servers or automatic updates.",
+        "برنامج حر بموجب رخصة GPL 3.0. نسخة محلية خاصة بالكامل دون أي سيرفرات خارجية أو تحديثات تلقائية.",
+    ),
+    ("100% offline: no servers, no updates, no tracking", "غير متصل 100%: بلا سيرفرات ولا تحديثات ولا تتبع"),
+    ("Built for ultra-low RAM usage with automatic trimming", "مصمم لأقل استهلاك ممكن للذاكرة مع تحرير تلقائي"),
+    ("Lighter glass, smaller icon cache, and automatic trimming", "زجاج أخف، ذاكرة أيقونات أصغر، وتحرير تلقائي للذاكرة"),
+    ("Trim", "تحرير"),
+];
+
 pub fn tr(en: &'static str) -> &'static str {
-    current().texts().one.get(en).copied().unwrap_or(en)
+    let loc = current();
+    if let Some(t) = loc.texts().one.get(en).copied() {
+        return t;
+    }
+    if loc.code == "ar" {
+        if let Some((_, ar)) = AR_PRIVATE.iter().find(|(k, _)| *k == en) {
+            return ar;
+        }
+    }
+    en
 }
 /// The English text behind one that `tr` gave out, or nothing if it is English already.
 pub fn english(shown: &str) -> Option<&'static str> {
-    current().texts().one.iter().find(|(_, t)| **t == shown).map(|(en, _)| *en)
+    let loc = current();
+    loc.texts().one.iter().find(|(_, t)| **t == shown).map(|(en, _)| *en).or_else(|| (loc.code == "ar").then(|| AR_PRIVATE.iter().find(|(_, ar)| *ar == shown).map(|(en, _)| *en)).flatten())
 }
 /// Whether every language other than English has this text.
 pub fn known(en: &str) -> bool {

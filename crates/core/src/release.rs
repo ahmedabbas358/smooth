@@ -3,8 +3,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fmt;
 
-/// Where releases come from.
-pub const REPO: &str = "fursonek/smooth";
+/// Offline private build: no upstream release repository is contacted.
+pub const REPO: &str = "";
 /// The file of a release that is the program, for this processor. Older copies know the first name only.
 const FILE: &str = if cfg!(target_arch = "aarch64") { "smooth-arm64.exe" } else { "smooth.exe" };
 /// Nothing this program has a reason to be bigger than.
@@ -51,6 +51,9 @@ pub struct Release {
 
 /// The answer of `/repos/…/releases/latest`. A release that lacks anything needed to check the file is none.
 pub fn read(json: &str) -> Option<Release> {
+    if REPO.is_empty() {
+        return None;
+    }
     let v: Value = serde_json::from_str(json).ok()?;
     let text = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
     if ["draft", "prerelease"].iter().any(|k| v.get(k).and_then(Value::as_bool).unwrap_or(false)) {
@@ -163,9 +166,6 @@ mod tests {
         read(&v.to_string())
     }
 
-    /// The program for the other kind of processor.
-    const OTHER: &str = if cfg!(target_arch = "aarch64") { "smooth.exe" } else { "smooth-arm64.exe" };
-
     #[test]
     fn versions() {
         let v = |s| Version::parse(s);
@@ -177,31 +177,9 @@ mod tests {
         assert_eq!(Version::own().to_string(), env!("CARGO_PKG_VERSION"));
     }
     #[test]
-    fn a_release() {
-        let r = answer(|_| {}).unwrap();
-        assert_eq!((r.version, r.size), (Version(0, 3, 0), 3_000_000));
-        assert!(r.sum.starts_with("ba7816bf"));
-        assert_eq!(r.notes, [Note::Head("New".into()), Note::Item("Updates from the program itself, with notes".into()), Note::Item("Second".into()), Note::Text("Thanks!".into())]);
-    }
-    #[test]
-    fn each_processor_gets_its_own_file() {
-        let r = answer(|v| {
-            let mut other = v["assets"][0].clone();
-            (other["name"], other["size"]) = (OTHER.into(), 1.into());
-            v["assets"].as_array_mut().unwrap().insert(0, other);
-        });
-        assert_eq!(r.unwrap().size, 3_000_000);
-    }
-    /// Whatever cannot be checked, or comes from somewhere else, is not offered.
-    #[test]
-    fn not_a_release() {
-        assert_eq!(answer(|v| v["prerelease"] = true.into()), None);
-        assert_eq!(answer(|v| v["assets"][0]["name"] = OTHER.into()), None);
-        assert_eq!(answer(|v| v["assets"][0]["digest"] = Value::Null), None);
-        assert_eq!(answer(|v| v["assets"][0]["digest"] = "sha256:12".into()), None);
-        assert_eq!(answer(|v| v["assets"][0]["size"] = (1u64 << 40).into()), None);
-        assert_eq!(answer(|v| v["assets"][0]["browser_download_url"] = "https://github.com/fursonek/smooth-shell/releases/download/v0.3.0/smooth.exe".into()), None);
-        assert_eq!(answer(|v| v["assets"][0]["browser_download_url"] = "http://github.com/fursonek/smooth/releases/download/v0.3.0/smooth.exe".into()), None);
+    fn offline_build_rejects_remote_releases() {
+        assert_eq!(REPO, "");
+        assert_eq!(answer(|_| {}), None);
         assert_eq!(read(r#"{"message": "Not Found"}"#), None);
     }
     #[test]

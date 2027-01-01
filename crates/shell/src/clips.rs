@@ -58,8 +58,6 @@ const LINGER: Duration = Duration::from_millis(2500);
 const AGAIN: Duration = Duration::from_secs(5);
 /// The Snipping Tool tells about its screenshot too.
 const SNIPPING: &str = "Microsoft.ScreenSketch_";
-/// How many large pictures stay in memory while the list is open.
-const LARGE: usize = 12;
 
 /// What would stay forever: pictures whose list was lost, and files that were only half written.
 pub fn sweep(stash: &Stash) {
@@ -181,14 +179,28 @@ impl App {
             self.forget_pictures(gone);
         }
     }
-    /// Large pictures come in one by one while somebody goes through the list.
+    /// Release transient panel images (large previews, clipboard thumbs, notification avatars, wallpaper thumbs)
+    /// and enforce cache caps so long-running sessions stay ultra-light on RAM.
     pub fn thin_out(&mut self) {
         let shot = self.st.shot.and_then(|s| Some(format!("{BIG}{}", self.st.stash.get(s.id)?.face()?)));
-        let open = matches!(self.panel(), Some(What::Clips | What::Shot));
+        let clips_open = matches!(self.panel(), Some(What::Clips | What::Shot));
+        let notes_open = matches!(self.panel(), Some(What::Home | What::Note));
+        let wall_open = matches!(self.panel(), Some(What::Widget(smooth_core::config::Island::Wallpaper)));
+        let low_ram = self.st.cfg.privacy.low_ram;
+        let cap = smooth_core::memory::icon_cap(low_ram);
         let mut icons = self.st.icons.borrow_mut();
-        let n = icons.keys().filter(|k| k.starts_with(BIG)).count();
-        if !open && n > 0 || n > LARGE {
-            icons.retain(|k, _| !k.starts_with(BIG) || shot.as_ref() == Some(k));
+        let before = icons.len();
+        icons.retain(|k, _| {
+            if shot.as_ref() == Some(k) {
+                return true;
+            }
+            !smooth_core::memory::is_transient_image(k, clips_open, notes_open, wall_open)
+        });
+        if icons.len() > cap {
+            icons.retain(|k, _| smooth_core::memory::is_pinned_cache_key(k) || shot.as_ref() == Some(k));
+        }
+        if icons.len() < before {
+            icons.shrink_to_fit();
         }
     }
 

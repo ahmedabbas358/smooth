@@ -2,7 +2,7 @@
 //! a missing entry in the list annoys more than one that nobody looks at.
 
 /// How a key begins, and how long it is at least. Services give theirs a beginning of their own so that they can be found.
-const KEYS: [(&str, usize); 24] = [
+const KEYS: [(&str, usize); 29] = [
     ("ghp_", 40),
     ("gho_", 40),
     ("ghu_", 40),
@@ -15,16 +15,21 @@ const KEYS: [(&str, usize); 24] = [
     ("rk_live_", 24),
     ("rk_test_", 24),
     ("whsec_", 32),
+    ("sk-ant-", 32),
     ("sk-", 32),
     ("xoxa-", 24),
     ("xoxb-", 24),
     ("xoxp-", 24),
     ("xoxr-", 24),
     ("xoxs-", 24),
+    ("xoxe-", 24),
     ("xapp-", 24),
     ("hf_", 30),
     ("npm_", 36),
     ("pypi-", 50),
+    ("dop_v1_", 40),
+    ("sbp_", 32),
+    ("lin_api_", 32),
     ("AIza", 39),
     ("AGE-SECRET-KEY-1", 60),
 ];
@@ -104,6 +109,11 @@ mod tests {
             made("ghp_", 36),
             made("github_pat_", 82),
             made("sk-proj-", 48),
+            made("sk-ant-", 48),
+            made("dop_v1_", 48),
+            made("sbp_", 36),
+            made("lin_api_", 36),
+            made("xoxe-", 40),
             made("sk_live_", 24),
             made("xoxb-", 40),
             made("AIza", 35),

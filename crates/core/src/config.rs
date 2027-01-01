@@ -332,6 +332,7 @@ pub struct Config {
     pub games: Games,
     pub feeds: Feeds,
     pub ai: Ai,
+    pub privacy: Privacy,
     pub tools: Tools,
 }
 
@@ -1077,6 +1078,22 @@ pub struct Ai {
     pub accounts: BTreeMap<String, Showing>,
 }
 
+/// Private local-only controls and low-RAM memory optimization settings.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Privacy {
+    /// Whether clicking external http(s):// links or web searches may open the browser.
+    pub allow_web_links: bool,
+    /// Aggressive low-RAM profile: lighter glass, smaller icon cache, fast trim, working-set compaction.
+    pub low_ram: bool,
+    /// Seconds between periodic idle memory trims while low_ram is enabled (15..=600).
+    pub trim_interval_secs: u32,
+    /// Wipe non-pinned clipboard history when Smooth exits.
+    pub clear_clips_on_exit: bool,
+    /// Pause background CPU/RAM/GPU/disk stat polling when the user is idle and no panel is open.
+    pub pause_when_idle: bool,
+}
+
 impl General {
     pub const SIZE_MIN: f32 = 70.0;
     pub const SIZE_MAX: f32 = 150.0;
@@ -1102,7 +1119,7 @@ impl Default for General {
             calendar: Calendar::Gregorian,
             second_calendar: Calendar::Off,
             welcomed: false,
-            updates: true,
+            updates: false,
         }
     }
 }
@@ -1328,6 +1345,16 @@ impl Default for Ai {
         }
     }
 }
+impl Default for Privacy {
+    fn default() -> Self {
+        Self { allow_web_links: false, low_ram: true, trim_interval_secs: 60, clear_clips_on_exit: false, pause_when_idle: true }
+    }
+}
+/// True if `s` looks like a remote network URL (`http://`, `https://`, `webcal://`, `webcals://`, `ftp://`).
+pub fn is_remote_url(s: &str) -> bool {
+    let t = s.trim_start().to_ascii_lowercase();
+    ["https://", "http://", "webcal://", "webcals://", "ftp://"].iter().any(|p| t.starts_with(p))
+}
 impl Ai {
     /// What to show for a limit of which this share, 0–1, is used.
     pub fn shown(&self, used: f32) -> f32 {
@@ -1382,6 +1409,7 @@ impl Config {
             games: section(&t, "games"),
             feeds: section(&t, "feeds"),
             ai: section(&t, "ai"),
+            privacy: section(&t, "privacy"),
             tools: section(&t, "tools"),
         };
         // Up to 0.6 there was one row, and at its end the button for the desktop went to the corner by itself.
@@ -1432,6 +1460,14 @@ impl Config {
         self.home.remind_minutes = self.home.remind_minutes.clamp(0, 24 * 60);
         self.home.timers = self.home.timers.map(|m| m.clamp(1, 180));
         self.feeds.remember = self.feeds.remember.clamp(10, 1000);
+        self.privacy.trim_interval_secs = self.privacy.trim_interval_secs.clamp(15, 600);
+        // Enforce offline private-build invariants even when loading an older config file.
+        self.general.updates = false;
+        self.pill.lyrics = false;
+        self.ai.ask_claude = false;
+        self.ai.ask_codex = false;
+        self.feeds.calendars.retain(|u| !is_remote_url(u));
+        self.ai.sources.retain(|s| !is_remote_url(s));
     }
     /// The settings after somebody else changed the file. `None` while it is not whole: an editor may be halfway through, and a slip
     /// must not throw away what is in use.
@@ -1866,7 +1902,7 @@ mod tests {
     #[test]
     fn no_program_is_asked_unless_somebody_wants_it() {
         let ai = |s: &str| Config::parse(s).ai;
-        assert!(!ai("[ai]\ncodex = false\n").ask_claude && !ai("").ask_codex && !ai("").orca && ai("[ai]\nask_codex = true\n").ask_codex);
+        assert!(!ai("[ai]\ncodex = false\n").ask_claude && !ai("").ask_codex && !ai("").orca && !ai("[ai]\nask_codex = true\n").ask_codex);
     }
     #[test]
     fn limits_count_down_unless_told_otherwise() {
@@ -1902,5 +1938,29 @@ mod tests {
             assert_eq!(["0", "35.4", "-3", "1000.0", "nan", "\"dark\""].map(of), [0.0, 35.0, 0.0, 100.0, 100.0, 100.0]);
         }
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
+    }
+    #[test]
+    fn privacy_and_offline_invariants_are_enforced() {
+        let c = Config::parse(
+            "[general]\nupdates = true\n\
+             [pill]\nlyrics = true\n\
+             [ai]\nask_claude = true\nask_codex = true\nsources = [\"https://evil.example/a.json\", \"C:\\\\local.json\"]\n\
+             [feeds]\ncalendars = [\"webcal://cal.example/a.ics\", \"https://cal.example/b.ics\", \"C:\\\\mine.ics\"]\n\
+             [privacy]\ntrim_interval_secs = 2\n",
+        );
+        assert!(!c.general.updates);
+        assert!(!c.pill.lyrics);
+        assert!(!c.ai.ask_claude && !c.ai.ask_codex);
+        assert_eq!(c.ai.sources, vec!["C:\\local.json"]);
+        assert_eq!(c.feeds.calendars, vec!["C:\\mine.ics"]);
+        assert_eq!(c.privacy.trim_interval_secs, 15);
+        assert!(c.privacy.low_ram);
+        assert!(!c.privacy.allow_web_links);
+        assert!(c.privacy.pause_when_idle);
+        assert!(is_remote_url("HTTPS://example.com"));
+        assert!(is_remote_url("http://example.com"));
+        assert!(is_remote_url("webcal://example.com/a.ics"));
+        assert!(!is_remote_url("C:\\Users\\me\\file.ics"));
+        assert!(!is_remote_url("ms-settings:display"));
     }
 }

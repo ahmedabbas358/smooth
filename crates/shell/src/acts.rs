@@ -661,6 +661,10 @@ impl App {
                 });
             }
             Act::Url(u) => {
+                if smooth_core::config::is_remote_url(&u) && !self.st.cfg.privacy.allow_web_links {
+                    self.say(tr("External link blocked"), tr("Allow web links in Settings → Privacy"));
+                    return;
+                }
                 self.expect();
                 self.close(false);
                 let shot = u.starts_with("ms-screenclip:");
@@ -702,7 +706,7 @@ impl App {
                 self.set_field(None);
                 self.set(|c| c.weather.town = Some(t));
             }
-            Act::Here => jobs::here(&self.link),
+            Act::Here => self.say(tr("Offline mode"), tr("Location lookup is disabled")),
             Act::Set(f) => self.set(|c| f(c)),
             Act::Autostart(on) => {
                 if let Err(e) = crate::install::set_autostart(on) {
@@ -746,18 +750,12 @@ impl App {
                 self.st.claude_ready = crate::install::claude_ready();
                 self.dirty |= topic::VIEW | topic::LIMITS;
             }
-            Act::LookForUpdate => self.look_for_update(),
-            Act::Update => {
-                if let (Some(r), false) = (self.st.update.newer().cloned(), self.st.update.busy()) {
-                    self.st.update.stage = Stage::Fetching(0.0);
-                    self.dirty |= topic::UPDATE;
-                    crate::update::fetch(&self.link, r, self.run.trial);
-                }
-            }
+            Act::LookForUpdate | Act::Update => self.say(tr("Offline mode"), tr("Updates are disabled in this private build")),
             Act::ColorPicker => {
                 self.close(false);
                 crate::pick::colour(&self.link);
             }
+            Act::TrimMemory => self.trim_memory_now(true),
             Act::Quit => self.quit(),
             Act::RestartExplorer => util::thread("explorer", || {
                 let mut pids: Vec<u32> = taskbar::explorer_bars().into_iter().map(wins::pid).collect();

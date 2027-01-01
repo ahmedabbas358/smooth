@@ -20,7 +20,7 @@ use smooth_core::config::{
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::{comma, pair, tr};
 use smooth_core::jumps::{has_recent, Group};
-use smooth_core::lyrics::{self, Song};
+use smooth_core::lyrics::Song;
 use smooth_core::release::{Memory, News, Version};
 use smooth_core::stash::StashKind;
 use smooth_core::store::{self, KeptTimer};
@@ -160,8 +160,6 @@ const GIVE_BACK: u32 = 3;
 const CODE: Duration = Duration::from_secs(45);
 /// How long the pill of an upright bar lies there for what has just begun.
 const TOLD: Duration = Duration::from_millis(3500);
-/// How often to look for a new version, in milliseconds.
-const LOOK: u64 = 6 * 60 * 60_000;
 
 const CONFIG: &str = "config.toml";
 const TODOS: &str = "todos.json";
@@ -910,6 +908,9 @@ impl App {
                 self.look_at_keyboard();
                 self.screen_time();
                 self.expire_clips();
+                if smooth_core::memory::should_periodic_trim(self.st.cfg.privacy.low_ram, self.shown.panel.is_some(), 60, self.st.cfg.privacy.trim_interval_secs) {
+                    self.trim_memory_now(false);
+                }
                 self.after(Tick::Minute, (60 - self.st.now.rem_euclid(60)) as u64 * 1000 + 20);
             }
             Tick::Clock => {
@@ -927,6 +928,9 @@ impl App {
                 self.dirty |= topic::TIMER | if song { topic::MEDIA } else { 0 };
             }
             Tick::Stats => {
+                if smooth_core::memory::should_pause_stats(self.st.cfg.privacy.pause_when_idle, util::idle_seconds(), self.shown.panel.is_some()) {
+                    return;
+                }
                 self.looks = self.looks.saturating_add(1);
                 let widget = match self.shown.panel.as_ref().map(|p| &p.what) {
                     Some(What::Widget(i)) => Some(*i),
@@ -1120,12 +1124,7 @@ impl App {
                 }
             }
             Tick::Update => {
-                if self.st.cfg.general.updates {
-                    if !self.st.update.busy() {
-                        crate::update::look(&self.link);
-                    }
-                    self.after(Tick::Update, LOOK);
-                }
+                // Offline build: automatic update checks are disabled.
             }
             Tick::Clean if self.st.update.busy() => {}
             Tick::Clean => crate::update::clean(),
@@ -1148,9 +1147,7 @@ impl App {
             Tick::Drives => self.look_for_drives(),
             Tick::Trim => {
                 if self.shown.panel.is_none() {
-                    self.thin_out();
-                    self.gfx.trim();
-                    util::give_back();
+                    self.trim_memory_now(false);
                 }
             }
             Tick::TrayClick => {
@@ -1741,11 +1738,13 @@ impl App {
             Msg::NotOpened(name) => self.say(tr("That did not work"), &name),
             Msg::Dropped(all, after) => self.pin_dropped(&all, after.as_deref()),
             Msg::Icon(k, p) => {
-                // Whatever is still in use will be asked for again.
-                if st.icons.borrow().len() > 500 {
-                    st.icons.borrow_mut().retain(|k, _| k.starts_with("tray:"));
+                let cap = smooth_core::memory::icon_cap(st.cfg.privacy.low_ram);
+                let mut icons = st.icons.borrow_mut();
+                if icons.len() >= cap {
+                    icons.retain(|k, _| smooth_core::memory::is_pinned_cache_key(k));
+                    icons.shrink_to_fit();
                 }
-                st.icons.borrow_mut().insert(k, p.map(|p| Bitmap::new(p.w, p.h, p.bgra)));
+                icons.insert(k, p.map(|p| Bitmap::new(p.w, p.h, p.bgra)));
                 self.dirty |= topic::ICONS;
             }
             Msg::StartPins(v) => {
@@ -2023,7 +2022,7 @@ impl App {
         !self.st.look.transparency || self.st.contrast.is_some() || self.st.cfg.look.glass == Glass::Solid
     }
     fn wallpaper_glass(&self) -> bool {
-        self.st.cfg.look.glass == Glass::Wallpaper || (self.st.cfg.look.glass == Glass::Live && (!util::live_glass() || self.st.saving()))
+        self.st.cfg.look.glass == Glass::Wallpaper || (self.st.cfg.look.glass == Glass::Live && (!util::live_glass() || self.st.saving() || self.st.cfg.privacy.low_ram))
     }
     pub fn restyle(&mut self) {
         let solid = self.solid();
@@ -2145,35 +2144,15 @@ impl App {
     /// The words that go with what is playing, as far as they are known. Who skips through a list wants none of them, so
     /// nobody is asked before a song has played for a moment.
     fn lyrics(&mut self) {
-        let song = self.st.music().filter(|t| self.st.cfg.pill.lyrics && t.duration > 0.0);
-        let found = song.and_then(|t| Some((self.songs.get(&song_key(t))?, t.duration)));
-        let lines = found.and_then(|(all, length)| Some(lyrics::pick(all.as_ref()?, length).map_or_else(|| [].into(), |s| s.lines.clone())));
-        let wish = song.filter(|t| found.is_none() && t.playing && !self.run.hands_off).map(song_key).unwrap_or_default();
-        if wish != self.wish {
-            self.cancel(Tick::Lyrics);
-            if !wish.is_empty() {
-                self.after(Tick::Lyrics, 1200);
-            }
-            self.wish = wish;
-        }
-        if lines != self.st.lyrics {
-            self.st.lyrics = lines;
+        if self.st.lyrics.take().is_some() {
             self.dirty |= topic::MEDIA;
         }
+        self.wish.clear();
+        self.cancel(Tick::Lyrics);
     }
-    /// Once for each song.
+    /// Offline build: external lyrics fetching is disabled.
     fn ask_lyrics(&mut self) {
-        let key = std::mem::take(&mut self.wish);
-        let Some(t) = self.st.music().filter(|t| song_key(t) == key) else { return };
-        let url = lyrics::address(&t.title, &t.artist, t.duration);
-        if self.songs.len() > 200 {
-            self.songs.clear();
-        }
-        self.songs.insert(key.clone(), if url.is_some() { None } else { Some(vec![]) });
-        if let Some(url) = url {
-            jobs::songs(&self.link, key, url);
-        }
-        self.lyrics();
+        self.wish.clear();
     }
     /// Whether a panel with the music card is open.
     pub fn music_card(&self) -> bool {
@@ -2877,7 +2856,7 @@ impl App {
         self.soft = false;
         self.switch_cursor = None;
         self.dirty |= topic::VIEW;
-        self.later(Tick::Trim, 5000);
+        self.later(Tick::Trim, smooth_core::memory::trim_delay_ms(self.st.cfg.privacy.low_ram));
         if back {
             self.hand_back();
         }
@@ -3362,8 +3341,7 @@ impl App {
             crate::install::refresh();
             let _ = store::save(&crate::update::memory_file(), &self.memory);
         }
-        // Whoever has just updated may ask at once what is new. Otherwise there is no hurry, and maybe no network yet.
-        self.after(Tick::Update, if news == Some(News::Updated) { 1000 } else { 40_000 });
+        // Offline build: never check external servers for updates.
         // By then the old copy has seen that this one is well.
         self.after(Tick::Clean, 40_000);
         let own = own.to_string();
@@ -3382,15 +3360,8 @@ impl App {
         }
     }
     pub fn look_for_update(&mut self) {
-        if !self.st.update.busy() {
-            self.st.update.stage = Stage::Looking;
-            self.dirty |= topic::UPDATE;
-            crate::update::look(&self.link);
-        }
-        if self.st.cfg.general.updates {
-            // The only start there is when this was switched on after the program had started.
-            self.later(Tick::Update, LOOK);
-        }
+        self.st.update.stage = Stage::Rest;
+        self.dirty |= topic::UPDATE;
     }
     fn newest(&mut self, a: Answer) {
         let u = &mut self.st.update;
@@ -3588,8 +3559,12 @@ impl App {
             self.watch_sources();
             self.after(Tick::Limits, 0);
         }
-        if now.general.updates && !was.general.updates {
-            self.look_for_update();
+        if was.privacy.low_ram != now.privacy.low_ram {
+            self.wallpaper();
+            self.restyle();
+            if now.privacy.low_ram {
+                self.trim_memory_now(false);
+            }
         }
         if was.feeds.github != now.feeds.github {
             self.st.github.clear();
@@ -3698,6 +3673,35 @@ impl App {
         self.writer.finish();
     }
 
+    /// Release unused image caches, shrink transient buffers, compact Direct2D & process heaps,
+    /// and (in low-RAM mode or when requested explicitly) trim the Windows working set.
+    pub fn trim_memory_now(&mut self, notify: bool) {
+        self.thin_out();
+        if self.shown.panel.is_none() {
+            self.st.towns.clear();
+            self.st.towns.shrink_to_fit();
+            self.st.hits.clear();
+            self.st.hits.shrink_to_fit();
+            self.st.clips.clear();
+            self.st.clips.shrink_to_fit();
+            self.songs.clear();
+            self.songs.shrink_to_fit();
+        }
+        self.gfx.trim();
+        if notify || self.st.cfg.privacy.low_ram {
+            util::trim_working_set();
+        } else {
+            util::give_back();
+        }
+        if notify {
+            let bytes = util::memory_bytes();
+            let used = smooth_core::memory::format_mb(bytes);
+            let saved = smooth_core::memory::saved_percent(bytes);
+            let body = if bytes > 0 { tr("{} used · {}% less than Windows").replacen("{}", &used, 1).replacen("{}", &saved.to_string(), 1) } else { tr("Unused caches released").into() };
+            self.say(tr("Memory trimmed"), &body);
+        }
+    }
+
     pub fn quit(&mut self) {
         self.quit = true;
     }
@@ -3706,6 +3710,11 @@ impl App {
         wins::let_banner();
         // From now on nobody is told that this copy is running, so another one can take its place.
         win::destroy(self.host);
+        if self.st.cfg.privacy.clear_clips_on_exit {
+            let gone = self.st.stash.clear();
+            self.forget_pictures(gone);
+            self.unsaved.stash = true;
+        }
         self.screen_time();
         self.save_now();
         audio::stop_listening();
