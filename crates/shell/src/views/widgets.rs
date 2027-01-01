@@ -449,8 +449,11 @@ fn plans_height(st: &State) -> f32 {
     all.iter().sum::<f32>() + GAP * all.len().saturating_sub(1) as f32
 }
 
+fn ai_panel_apps(st: &State) -> Vec<smooth_core::ai_apps::AiApp> {
+    st.merged_ai_apps().into_iter().filter(|a| a.installed || a.running || !a.models.is_empty() || !a.exe.is_empty()).collect()
+}
 fn ai_tools_height(st: &State) -> f32 {
-    let apps = st.merged_ai_apps();
+    let apps = ai_panel_apps(st);
     if apps.is_empty() {
         0.0
     } else {
@@ -809,7 +812,7 @@ pub fn body(ui: &mut Ui, w: &What) {
                 a.cut_top(GAP);
             }
         }
-        let apps = st.merged_ai_apps();
+        let apps = ai_panel_apps(st);
         if !apps.is_empty() {
             let c = ui.c;
             ui.text(tr("Detected AI tools on this PC"), a.cut_top(24.0), 12.0, 600, c.dim);

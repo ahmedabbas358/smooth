@@ -258,8 +258,33 @@ mod tests {
     use smooth_platform::power::Battery;
     use smooth_platform::stats::{Disk, Stats};
     fn screen(w: f32, h: f32) -> (Ctx, State) {
+        use smooth_core::config::{Backing, Config, Island::*};
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
-        (Ctx { apps: 0, monitor: 0, w, h }, State::new(Default::default(), look))
+        let mut cfg = Config::default();
+        cfg.bar.order = vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai];
+        cfg.bar.left.clear();
+        cfg.bar.right.clear();
+        cfg.bar.floating_panels = false;
+        cfg.bar.distance = MARGIN;
+        cfg.bar.backing = Backing::Off;
+        cfg.bar.tray_arrow = false;
+        (Ctx { apps: 0, monitor: 0, w, h }, State::new(cfg, look))
+    }
+    #[test]
+    fn windows_familiar_default_bar_fits_cleanly() {
+        let sh = shared();
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let st = State::new(Default::default(), look);
+        assert_eq!(st.cfg.bar.distance, 0.0);
+        assert!(st.cfg.bar.floating_panels);
+        for (w, h) in [(1920.0, 1080.0), (1366.0, 768.0)] {
+            let mut ctx = Ctx { apps: 0, monitor: 0, w, h };
+            let v = islands(&st, &sh, &mut ctx, None);
+            assert!(v.iter().any(|(i, _)| *i == Island::Apps));
+            assert!(v.iter().any(|(i, _)| *i == Island::Pill));
+            assert!(v.iter().any(|(i, _)| *i == Island::Status));
+            assert!(v.iter().all(|(_, r)| r.x >= 0.0 && r.right() <= w && r.y >= 0.0 && r.bottom() <= h));
+        }
     }
     fn shared() -> Shared {
         Gfx::fonts().unwrap()
