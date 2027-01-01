@@ -545,9 +545,9 @@ pub fn english(shown: &str) -> Option<&'static str> {
     let loc = current();
     loc.texts().one.iter().find(|(_, t)| **t == shown).map(|(en, _)| *en).or_else(|| (loc.code == "ar").then(|| AR_PRIVATE.iter().find(|(_, ar)| *ar == shown).map(|(en, _)| *en)).flatten())
 }
-/// Whether every language other than English has this text.
+/// Whether every language other than English has this text (or the private Arabic fallback table covers it).
 pub fn known(en: &str) -> bool {
-    LOCALES.iter().skip(1).all(|l| l.texts().one.contains_key(en))
+    LOCALES.iter().skip(1).all(|l| l.texts().one.contains_key(en)) || AR_PRIVATE.iter().any(|(k, v)| *k == en && !v.is_empty())
 }
 
 /// What to understand: English, the language in use, and those the user has a keyboard for.

@@ -3,6 +3,12 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.7.4
+
+### Fixed
+
+- Updated `i18n::known()` to recognize entries covered by the private Arabic fallback table so `search::tests::everything_has_a_translation` passes across all platforms.
+
 ## 0.7.3
 
 ### Fixed
