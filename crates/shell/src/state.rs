@@ -398,6 +398,7 @@ pub enum Act {
     Update,
     ColorPicker,
     TrimMemory,
+    KeepAwake,
     Quit,
     RestartExplorer,
 }

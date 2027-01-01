@@ -3,6 +3,21 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.7.3
+
+### Fixed
+
+- Fixed a Windows build error in `trim_memory_now` (`self.st.hits` → `self.st.results`) on both x64 and ARM64.
+
+### New
+
+- Added **Keep awake** (`SetThreadExecutionState`) control — zero background process, zero polling, cleanly resets on exit.
+- Added 4 new Quick Settings tiles: **Keep awake**, **Trim memory**, **Low-memory**, and **Web links** (the first two are enabled by default).
+- Added **Local app protocol launching** (`vscode://`, `steam://`, `spotify:`, `discord://`, `tg://`, `obsidian://`, `notion://`, `slack://`, `msteams://`, `whatsapp://`, `mailto:`, `ms-*`) in Start search so installed apps connect internally without Smooth sending any network requests.
+- Added 5 instant Start search commands: **Privacy & memory**, **Trim memory**, **Low-memory mode**, **Keep awake**, and **Clear clipboard**.
+- Added **Privacy & memory**, **Trim memory**, and **Keep awake** actions to the right-click Bar menu and Win+X System menu.
+- Added full Arabic translations for every new control and command.
+
 ## 0.7.2
 
 ### Security & Privacy

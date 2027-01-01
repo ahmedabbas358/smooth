@@ -3680,8 +3680,8 @@ impl App {
         if self.shown.panel.is_none() {
             self.st.towns.clear();
             self.st.towns.shrink_to_fit();
-            self.st.hits.clear();
-            self.st.hits.shrink_to_fit();
+            self.st.results.clear();
+            self.st.results.shrink_to_fit();
             self.st.clips.clear();
             self.st.clips.shrink_to_fit();
             self.songs.clear();
@@ -3718,6 +3718,7 @@ impl App {
         self.screen_time();
         self.save_now();
         audio::stop_listening();
+        smooth_platform::power::keep_awake(false);
         keys::stop();
         tray::stop();
         smooth_platform::indicator::stop();

@@ -174,8 +174,13 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
             v.push(app_hit(st, a, s + known + habit(&a.id)));
         }
     }
-    let commands: [(&'static str, char, Act); 18] = [
+    let commands: [(&'static str, char, Act); 23] = [
         ("Settings", g::SETTINGS, Act::Open(What::Settings(Page::General))),
+        ("Privacy & memory", g::SHIELD, Act::Open(What::Settings(Page::Privacy))),
+        ("Trim memory", g::MEMORY, Act::TrimMemory),
+        ("Low-memory mode", g::LEAF, Act::Set(std::rc::Rc::new(|c| c.privacy.low_ram ^= true))),
+        ("Keep awake", g::SUN, Act::KeepAwake),
+        ("Clear clipboard", g::DELETE, Act::StashClear),
         ("Lock", g::LOCK, Act::Session(Session::Lock)),
         ("Sleep", g::MOON, Act::Session(Session::Sleep)),
         ("Hibernate", g::HIBERNATE, Act::Session(Session::Hibernate)),
@@ -231,7 +236,9 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
             }
         }
     }
-    if let Some(u) = search::as_url(q) {
+    if search::local_protocol(q) {
+        v.push(hit(q, tr("Open installed app"), IconRef::Glyph(g::LINK), tr("Local app"), Act::Url(q.trim().to_string()), 960));
+    } else if let Some(u) = search::as_url(q) {
         v.push(hit(q, tr("Open in the browser"), IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(u), 940));
     }
     let (name, url) = st.cfg.search.web(q);

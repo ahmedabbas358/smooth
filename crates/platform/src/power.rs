@@ -34,6 +34,24 @@ pub fn battery() -> Option<Battery> {
     })
 }
 
+static KEEP_AWAKE: AtomicBool = AtomicBool::new(false);
+
+/// Whether Smooth is currently preventing Windows from turning off the screen or sleeping.
+pub fn is_awake() -> bool {
+    KEEP_AWAKE.load(Ordering::Relaxed)
+}
+
+/// Prevent Windows from sleeping or dimming the display using `SetThreadExecutionState`
+/// (zero background process, zero polling, zero extra RAM).
+pub fn keep_awake(on: bool) -> bool {
+    let flags = if on { ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED } else { ES_CONTINUOUS };
+    let ok = unsafe { SetThreadExecutionState(flags) } != EXECUTION_STATE(0);
+    if ok || !on {
+        KEEP_AWAKE.store(on && ok, Ordering::Relaxed);
+    }
+    is_awake()
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
     Efficiency,

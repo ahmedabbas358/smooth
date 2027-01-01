@@ -242,11 +242,44 @@ pub fn encode(s: &str) -> String {
     s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
 }
 
-/// `example.com/x`, `localhost:3000` or `192.168.1.1` typed into search is an address, `file.txt` is not.
+/// True for internal desktop app URI schemes (`vscode://`, `steam://`, `spotify:`, `discord://`,
+/// `tg://`, `obsidian://`, `notion://`, `slack://`, `teams://`, `whatsapp://`, `mailto:`, `ms-*:`).
+/// Smooth hands these directly to the OS so your installed apps run internally with zero Smooth network calls.
+pub fn local_protocol(q: &str) -> bool {
+    let q = q.trim();
+    if q.is_empty() || q.contains(char::is_whitespace) {
+        return false;
+    }
+    let lower = q.to_ascii_lowercase();
+    const SCHEMES: [&str; 16] = [
+        "vscode://",
+        "vscode-insiders://",
+        "steam://",
+        "spotify:",
+        "discord://",
+        "tg://",
+        "obsidian://",
+        "notion://",
+        "slack://",
+        "msteams://",
+        "whatsapp://",
+        "mailto:",
+        "ms-settings:",
+        "ms-screenclip:",
+        "ms-windows-store:",
+        "windowsdefender:",
+    ];
+    SCHEMES.iter().any(|s| lower.starts_with(s) && lower.len() >= s.len())
+}
+
+/// `example.com/x`, `localhost:3000`, `192.168.1.1`, or a local app protocol typed into search is an address; `file.txt` is not.
 pub fn as_url(q: &str) -> Option<String> {
     let q = q.trim();
     if q.contains(char::is_whitespace) {
         return None;
+    }
+    if local_protocol(q) {
+        return Some(q.to_string());
     }
     for scheme in ["https://", "http://"] {
         if q.get(..scheme.len()).is_some_and(|s| s.eq_ignore_ascii_case(scheme)) {
@@ -379,6 +412,16 @@ mod tests {
         }
         for q in ["http:///folder", "https://?query", "http://#anchor", "http://:8080", "https://user@/path"] {
             assert_eq!(as_url(q), None, "{q}");
+        }
+    }
+    #[test]
+    fn local_app_protocols_open_directly() {
+        for q in ["vscode://file/C:/app", "steam://run/730", "spotify:track:123", "discord://channels/@me", "tg://resolve?domain=news", "ms-settings:display", "obsidian://open?vault=notes"] {
+            assert!(local_protocol(q), "{q}");
+            assert_eq!(as_url(q).as_deref(), Some(q));
+        }
+        for q in ["https://example.com", "http://localhost:3000", "notes.txt", "vscode ://bad"] {
+            assert!(!local_protocol(q), "{q}");
         }
     }
     #[test]

@@ -159,6 +159,10 @@ pub fn tile(t: Tile) -> (char, &'static str) {
         Tile::Cast => (g::CAST, tr("Cast")),
         Tile::Project => (g::SCREEN, tr("Project")),
         Tile::Accessibility => (g::ACCESS, tr("Accessibility")),
+        Tile::KeepAwake => (g::SUN, tr("Keep awake")),
+        Tile::TrimRam => (g::MEMORY, tr("Trim memory")),
+        Tile::LowRam => (g::LEAF, tr("Low-memory")),
+        Tile::WebLinks => (g::GLOBE, tr("Web links")),
     }
 }
 /// Where a right click leads: to the page Windows has for it, or else to the list of tiles.
@@ -167,7 +171,7 @@ fn page(t: Tile) -> Act {
         Tile::Network => "ms-settings:network",
         Tile::Bluetooth => DEVICES,
         Tile::Sound | Tile::Microphones => "ms-settings:sound",
-        Tile::Power => "ms-settings:powersleep",
+        Tile::Power | Tile::KeepAwake => "ms-settings:powersleep",
         Tile::Vpn => vpn::PAGE,
         Tile::NightLight => "ms-settings:nightlight",
         Tile::DarkMode => "ms-settings:personalization-colors",
@@ -176,6 +180,7 @@ fn page(t: Tile) -> Act {
         Tile::BatterySaver => "ms-settings:batterysaver",
         Tile::Project => "ms-settings:display",
         Tile::Accessibility => "ms-settings:easeofaccess",
+        Tile::TrimRam | Tile::LowRam | Tile::WebLinks => return Act::Open(What::Settings(Page::Privacy)),
         _ => return Act::Open(What::Settings(Page::Quick)),
     };
     Act::Url(page.into())
@@ -429,6 +434,10 @@ fn small_tile(ui: &mut Ui, r: Rect, t: Tile) {
         Tile::Cast => (None, Act::Url("ms-settings-connectabledevices:devicediscovery".into())),
         Tile::Project => (None, Act::Url(smooth_platform::util::system("DisplaySwitch.exe"))),
         Tile::Accessibility => (None, page(t)),
+        Tile::KeepAwake => (Some(smooth_platform::power::is_awake()), Act::KeepAwake),
+        Tile::TrimRam => (None, Act::TrimMemory),
+        Tile::LowRam => (Some(st.cfg.privacy.low_ram), Act::Set(Rc::new(|c| c.privacy.low_ram ^= true))),
+        Tile::WebLinks => (Some(st.cfg.privacy.allow_web_links), Act::Set(Rc::new(|c| c.privacy.allow_web_links ^= true))),
         _ => return,
     };
     small(ui, r, t, glyph, name, on, act);

@@ -62,6 +62,8 @@ fn brings_nothing(a: &Act) -> bool {
             | Act::Hush(..)
             | Act::Only(_)
             | Act::RestartExplorer
+            | Act::TrimMemory
+            | Act::KeepAwake
             | Act::Keyboard(_)
     )
 }
@@ -756,6 +758,11 @@ impl App {
                 crate::pick::colour(&self.link);
             }
             Act::TrimMemory => self.trim_memory_now(true),
+            Act::KeepAwake => {
+                let on = smooth_platform::power::keep_awake(!smooth_platform::power::is_awake());
+                self.dirty |= topic::POWER;
+                self.say(tr("Keep awake"), if on { tr("Screen and PC will stay awake") } else { tr("Normal sleep restored") });
+            }
             Act::Quit => self.quit(),
             Act::RestartExplorer => util::thread("explorer", || {
                 let mut pids: Vec<u32> = taskbar::explorer_bars().into_iter().map(wins::pid).collect();

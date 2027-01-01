@@ -516,6 +516,16 @@ const AR_PRIVATE: &[(&str, &str)] = &[
     ("Built for ultra-low RAM usage with automatic trimming", "مصمم لأقل استهلاك ممكن للذاكرة مع تحرير تلقائي"),
     ("Lighter glass, smaller icon cache, and automatic trimming", "زجاج أخف، ذاكرة أيقونات أصغر، وتحرير تلقائي للذاكرة"),
     ("Trim", "تحرير"),
+    ("Keep awake", "منع السكون"),
+    ("Screen and PC will stay awake", "ستبقى الشاشة والجهاز قيد التشغيل"),
+    ("Normal sleep restored", "تمت استعادة وضع السكون الطبيعي"),
+    ("Trim memory", "تحرير الذاكرة"),
+    ("Low-memory", "ذاكرة منخفضة"),
+    ("Web links", "روابط الويب"),
+    ("Privacy & memory", "الخصوصية والذاكرة"),
+    ("Clear clipboard", "مسح الحافظة"),
+    ("Open installed app", "فتح التطبيق المثبت"),
+    ("Local app", "تطبيق محلي"),
 ];
 
 pub fn tr(en: &'static str) -> &'static str {

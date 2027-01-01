@@ -280,6 +280,10 @@ pub enum Tile {
     Cast,
     Project,
     Accessibility,
+    KeepAwake,
+    TrimRam,
+    LowRam,
+    WebLinks,
 }
 
 impl Tile {
@@ -303,6 +307,10 @@ impl Tile {
         Tile::Cast,
         Tile::Project,
         Tile::Accessibility,
+        Tile::KeepAwake,
+        Tile::TrimRam,
+        Tile::LowRam,
+        Tile::WebLinks,
     ];
     /// The wide ones come first, and also say how things stand.
     pub fn wide(self) -> bool {
@@ -1208,7 +1216,7 @@ impl Default for QuickCfg {
     fn default() -> Self {
         use Tile::*;
         Self {
-            tiles: vec![Network, Bluetooth, Sound, Power, Quiet, Focus, Theme, Screenshot, ColourPicker, NightLight, Cast, Accessibility],
+            tiles: vec![Network, Bluetooth, Sound, Power, Quiet, Focus, Theme, Screenshot, ColourPicker, NightLight, Cast, Accessibility, KeepAwake, TrimRam],
             percent: false,
             all_screens: false,
             chime: false,
