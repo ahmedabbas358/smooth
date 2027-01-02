@@ -3,6 +3,17 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.9.0
+
+### New
+
+- **2050 Spatial Desktop Control Deck (`What::CommandDeck` & `Settings → Control Deck 2050`)**: A futuristic floating desktop command HUD (`664px` wide, dynamic height, 0% idle polling) with active window neuro-control — **Pin always on top** (`WS_EX_TOPMOST`), live **per-window glass opacity** (`60%`–`100%` via `WS_EX_LAYERED`), **10 precision spatial snap zones** (halves, thirds, quarters, cinema center focus, fill screen) with DWM border compensation, and **Next screen** transfer.
+- **Spatial Multi-Window Tiling & Reversible Undo**: One-click **Master & Stack**, **Smart Grid**, **Columns**, and **Focus Stage** layouts across all visible windows on the active monitor with full snapshot **Undo layout**.
+- **One-Click Workspace Scenes**: Instant environment presets (**Coding**, **Deep Focus**, **Cinema**, **Presentation**, **Balanced**) coordinating desktop widgets, Do Not Disturb, desktop icon visibility, Keep Awake, and window layout.
+- **Desktop & System Mastery**: Instant **Show/Hide desktop icons** (`SHELLDLL_DefView`), **Zen Focus Mode**, **Turn off display** (`SC_MONITORPOWER`), 10th desktop widget **Desktop Control (`WidgetKind::ControlDeck`)**, Quick Settings **Control Deck** tile, taskbar right-click window superpowers, and Start search commands.
+- **Individual & Collective Controls (`[spatial]` in `config.toml`)**: Master collective toggle (`spatial.enabled`), **Enable all / Disable all** (`9/9` live counter), **System boost** (trim RAM + auto-arrange widgets + refresh telemetry), **Reset all windows** (unpin all topmost windows + restore `100%` opacity + undo layout), **Safe restore all**, spatial gap (`0px`–`16px`) & quick opacity (`60%`–`88%`) tuning, and 9 independent per-feature toggles dynamically respected across the HUD, widget, taskbar menus, and Quick Settings.
+- **Complete Arabic RTL Localization**: Full Arabic translations for every 2050 Control Deck HUD control, setting, scene, and collective action with zero missing keys and zero new external crates.
+
 ## 0.8.1
 
 ### Fixed
