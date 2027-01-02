@@ -793,6 +793,19 @@ const AR_PRIVATE: &[(&str, &str)] = &[
     ("{} detected", "{} مكتشف"),
     ("{} models", "{} نماذج"),
     ("{} open tasks", "{} مهام مفتوحة"),
+    // Desktop widgets review polish
+    ("Arrange", "ترتيب"),
+    ("Auto-arrange widgets", "ترتيب الويدجيت تلقائيًا"),
+    ("Card style", "نمط البطاقة"),
+    ("Frosted", "مصنفر"),
+    ("Loading live feeds…", "جارٍ تحميل المصادر المباشرة…"),
+    ("Monitor", "الشاشة"),
+    ("Move to monitor", "نقل إلى الشاشة"),
+    ("Neatly packs enabled widgets without overlapping", "ينظّم الويدجيت المفعّلة بدقة دون أي تداخل"),
+    ("No live feeds configured", "لا توجد مصادر مباشرة مُضافة"),
+    ("Online settings", "إعدادات الأونلاين"),
+    ("Reset position", "إعادة ضبط الموضع"),
+    ("Start music to control playback here", "شغّل الموسيقى للتحكم في التشغيل من هنا"),
 ];
 
 pub fn tr(en: &'static str) -> &'static str {

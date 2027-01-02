@@ -270,8 +270,8 @@ pub struct App {
     host: isize,
     pub to: Services,
     pub screens: Vec<Overlay>,
-    /// Persistent desktop widgets host on the primary monitor.
-    pub widgets: Option<crate::widgets_host::WidgetsHost>,
+    /// Persistent desktop widget hosts, one per active monitor.
+    pub widgets: Vec<crate::widgets_host::WidgetsHost>,
     pub shown: Shown,
     pub dirty: u32,
     /// How many times something of the network was switched on or off.
@@ -497,7 +497,7 @@ impl App {
             host,
             to,
             screens: vec![],
-            widgets: None,
+            widgets: vec![],
             shown: Shown::default(),
             dirty: topic::ALL,
             switched: 0,
@@ -629,7 +629,15 @@ impl App {
 
     /// True if `h` belongs to any Smooth bar, overlay, or persistent desktop widget window.
     pub fn is_own_window(&self, h: isize) -> bool {
-        h != 0 && (self.screens.iter().any(|s| s.input == h || s.show == h) || self.widgets.as_ref().is_some_and(|w| w.owns_hwnd(h)))
+        h != 0 && (self.screens.iter().any(|s| s.input == h || s.show == h) || self.widgets.iter().any(|w| w.owns_hwnd(h)))
+    }
+
+    /// Re-pins every monitor's desktop and always-on-top widget layers relative to the desktop host and overlay.
+    pub fn maintain_widgets_zorder(&self) {
+        for w in &self.widgets {
+            let overlay_show = self.screen(w.m.id).map_or(0, |s| s.show);
+            w.maintain_zorder(overlay_show);
+        }
     }
 
     /// Scans installed & running AI tools on this PC plus optional local loopback AI servers.
@@ -734,7 +742,7 @@ impl App {
                 next = Some(next.map_or(t, |n| n.min(t)));
             }
         }
-        if let Some(w) = &mut self.widgets {
+        for w in &mut self.widgets {
             if let Some(t) = w.tick(now) {
                 next = Some(next.map_or(t, |n| n.min(t)));
             }
@@ -759,9 +767,22 @@ impl App {
         for s in &mut self.screens {
             failed |= s.refresh(&self.st, self.motion, &self.shown, dirty).is_err();
         }
-        if let Some(w) = &mut self.widgets {
-            let hide_full = self.st.cfg.widgets.hide_in_fullscreen && (self.game || self.covered.contains(&w.m.id));
-            failed |= w.refresh(&self.st, self.motion, dirty, hide_full).is_err();
+        let active_drag = match &self.grab {
+            crate::input::Grab::WidgetDrag(d) => Some(d.clone()),
+            _ => None,
+        };
+        let known: Vec<String> = self.widgets.iter().map(|w| w.monitor_key.clone()).collect();
+        let overlays: Vec<isize> = self.widgets.iter().map(|w| self.screen(w.m.id).map_or(0, |s| s.show)).collect();
+        let covered_flags: Vec<bool> = self.widgets.iter().map(|w| self.covered.contains(&w.m.id)).collect();
+        {
+            let known_refs: Vec<&str> = known.iter().map(String::as_str).collect();
+            for (wi, w) in self.widgets.iter_mut().enumerate() {
+                let hide_full = self.st.cfg.widgets.hide_in_fullscreen && (self.game || covered_flags[wi]);
+                failed |= w.refresh(&self.st, self.motion, dirty, hide_full, overlays[wi], &known_refs, active_drag.as_ref().filter(|d| d.host_idx == wi)).is_err();
+                if dirty & topic::VIEW != 0 && !hide_full {
+                    w.maintain_zorder(overlays[wi]);
+                }
+            }
         }
         // The graphics device can be taken away at any time: a driver update, a crash, sleep.
         if failed && self.gfx.recover() {
@@ -773,9 +794,13 @@ impl App {
             for s in &mut self.screens {
                 failed |= s.refresh(&self.st, self.motion, &self.shown, topic::ALL).is_err();
             }
-            if let Some(w) = &mut self.widgets {
-                let hide_full = self.st.cfg.widgets.hide_in_fullscreen && (self.game || self.covered.contains(&w.m.id));
-                failed |= w.refresh(&self.st, self.motion, topic::ALL, hide_full).is_err();
+            let known_refs: Vec<&str> = known.iter().map(String::as_str).collect();
+            for (wi, w) in self.widgets.iter_mut().enumerate() {
+                let hide_full = self.st.cfg.widgets.hide_in_fullscreen && (self.game || covered_flags[wi]);
+                failed |= w.refresh(&self.st, self.motion, topic::ALL, hide_full, overlays[wi], &known_refs, active_drag.as_ref().filter(|d| d.host_idx == wi)).is_err();
+                if !hide_full {
+                    w.maintain_zorder(overlays[wi]);
+                }
             }
         }
         if !failed {
@@ -839,7 +864,10 @@ impl App {
             _ => None,
         };
         let on_bar = self.shows(Island::meter);
-        let desk_sys = self.visible && self.st.cfg.widgets.has_enabled(smooth_core::widgets::WidgetKind::System) && !(self.st.cfg.widgets.hide_in_fullscreen && self.game);
+        let all_covered = !self.widgets.is_empty() && self.widgets.iter().all(|w| self.covered.contains(&w.m.id));
+        let widgets_hidden = self.st.cfg.widgets.hide_in_fullscreen && (self.game || all_covered);
+        let desk_sys = self.visible && self.st.cfg.widgets.has_enabled(smooth_core::widgets::WidgetKind::System) && !widgets_hidden;
+        let desk_media = self.visible && self.st.cfg.widgets.has_enabled(smooth_core::widgets::WidgetKind::Media) && !widgets_hidden;
         let perf_page = matches!(self.panel(), Some(What::Settings(Page::Privacy)));
         let opened = widget.is_some_and(Island::meter) || perf_page;
         if let Some(base_ms) = measure_every(on_bar || desk_sys, opened, self.game, self.looks) {
@@ -858,7 +886,7 @@ impl App {
                 let _ = self.to.stats.send(None);
             }
         }
-        let desk_clock = self.visible && self.st.cfg.widgets.has_enabled(smooth_core::widgets::WidgetKind::Clock);
+        let desk_clock = self.visible && self.st.cfg.widgets.has_enabled(smooth_core::widgets::WidgetKind::Clock) && !widgets_hidden;
         if !(self.st.cfg.status.seconds && (self.st.cfg.status.shows(Symbol::Clock) && self.shows(|i| i == Island::Status) || desk_clock)) {
             self.cancel(Tick::Clock);
         } else if !self.waiting(Tick::Clock) {
@@ -906,7 +934,7 @@ impl App {
                     ms + 2
                 },
             );
-        } else if (card || self.progress()) && playing {
+        } else if (card || self.progress() || desk_media) && playing {
             self.after(Tick::Second, 1000);
         }
         let light = self.tells_brightness();
@@ -988,7 +1016,7 @@ impl App {
                 if self.st.timer.as_ref().is_some_and(|t| t.over()) {
                     self.timer_done();
                 }
-                let song = self.progress() || self.music_card();
+                let song = self.progress() || self.music_card() || self.st.cfg.widgets.has_enabled(smooth_core::widgets::WidgetKind::Media);
                 self.dirty |= topic::TIMER | if song { topic::MEDIA } else { 0 };
             }
             Tick::Stats => {
@@ -1080,9 +1108,7 @@ impl App {
                         s.ensure_topmost();
                     }
                 }
-                if let Some(w) = &self.widgets {
-                    w.maintain_zorder();
-                }
+                self.maintain_widgets_zorder();
                 if self.to.keyboard.is_some() {
                     // Over a program that runs as administrator no keys are heard.
                     self.look_at_keyboard();
@@ -1289,7 +1315,7 @@ impl App {
                     return;
                 }
                 // Switching focus onto one of our own overlays or desktop widget windows must not dismiss an open panel.
-                if !on && self.widgets.as_ref().is_some_and(|w| w.owns_hwnd(wins::foreground())) {
+                if !on && self.widgets.iter().any(|w| w.owns_hwnd(wins::foreground())) {
                     return;
                 }
                 // Clicking anywhere else closes what is open. If it is on another screen, the keyboard has only gone there.
@@ -1356,6 +1382,7 @@ impl App {
                 self.look_at_keyboard();
                 self.dirty |= topic::CLOCK;
                 if on {
+                    self.maintain_widgets_zorder();
                     self.after(Tick::Display, 1500);
                     self.after(Tick::Look, 0);
                     if self.st.cfg.alerts.any_agents() {
@@ -1405,6 +1432,7 @@ impl App {
                         s.forget_strip();
                     }
                     self.reserve();
+                    self.maintain_widgets_zorder();
                 }
                 self.after(Tick::Cover, 1500);
             }
@@ -1460,9 +1488,7 @@ impl App {
                     s.ensure_topmost();
                 }
             }
-            if let Some(w) = &self.widgets {
-                w.maintain_zorder();
-            }
+            self.maintain_widgets_zorder();
         }
         // Some programs count in their title, many times a second. A window that is not known yet cannot wait: it may have
         // had no title until now.
@@ -2160,7 +2186,7 @@ impl App {
             let wall = self.walls.get(&s.m.id).filter(|_| use_wall);
             let _ = s.restyle(&self.st, self.motion, solid, wall);
         }
-        if let Some(w) = &mut self.widgets {
+        for w in &mut self.widgets {
             let wall = self.walls.get(&w.m.id).filter(|_| use_wall);
             let _ = w.restyle(&self.st, self.motion, solid, wall);
         }
@@ -2192,7 +2218,7 @@ impl App {
         c.bar.bars(&self.st.displays.iter().map(|d| d.key.as_str()).collect::<Vec<_>>())
     }
     fn build(&mut self) -> Result<()> {
-        self.widgets = None;
+        self.widgets.clear();
         self.screens.clear();
         // A game that changes the resolution brings us here while it has the screen.
         let full = wins::fullscreen(wins::foreground());
@@ -2206,7 +2232,14 @@ impl App {
         self.st.monitor = self.screens.first().map_or(0, |s| s.m.id);
         self.st.main = self.st.monitor;
         self.st.bars = self.screens.iter().map(|s| s.m.id).collect();
-        self.widgets = self.screens.first().and_then(|s| crate::widgets_host::WidgetsHost::new(&self.gfx, &self.st, &s.m).ok());
+        let any_primary = self.screens.iter().any(|o| o.m.primary);
+        for (i, s) in self.screens.iter().enumerate() {
+            let key = self.st.displays.iter().find(|d| d.monitor == s.m.id).map(|d| d.key.clone()).unwrap_or_else(|| s.m.name.clone());
+            let is_primary = s.m.primary || (!any_primary && i == 0);
+            if let Ok(host) = crate::widgets_host::WidgetsHost::new(&self.gfx, &self.st, &s.m, key, is_primary) {
+                self.widgets.push(host);
+            }
+        }
         // The one that told may be gone.
         self.st.told_on = None;
         let px = if self.screens.iter().any(|s| s.scale > 1.55) { 96 } else { 64 };
@@ -2240,6 +2273,7 @@ impl App {
                 s.check_strip(&self.st);
                 s.settle();
             }
+            self.maintain_widgets_zorder();
             return;
         }
         self.start_over();
@@ -2338,7 +2372,10 @@ impl App {
     fn sings(&self) -> bool {
         let read = self.music_card() && self.st.tab == Tab::Lyrics;
         let shown = self.sees_music() && crate::views::singing(&self.st);
-        (read || shown) && self.st.music().is_some_and(|t| t.playing)
+        let all_covered = !self.widgets.is_empty() && self.widgets.iter().all(|w| self.covered.contains(&w.m.id));
+        let widgets_hidden = self.st.cfg.widgets.hide_in_fullscreen && (self.game || all_covered);
+        let desk_media = self.visible && self.st.cfg.widgets.has_enabled(smooth_core::widgets::WidgetKind::Media) && !widgets_hidden && self.st.lyrics.is_some();
+        (read || shown || desk_media) && self.st.music().is_some_and(|t| t.playing)
     }
     fn next_line(&self) -> Option<u64> {
         let now = self.st.music()?.now();
@@ -2938,6 +2975,7 @@ impl App {
                 }
             }
         }
+        self.maintain_widgets_zorder();
     }
     /// Open by pointing: no keyboard, and it leaves with the pointer.
     pub fn open_soft(&mut self, what: What, monitor: isize, from: Rect) {
@@ -3189,6 +3227,7 @@ impl App {
                 }
             }
         }
+        self.maintain_widgets_zorder();
     }
     /// Whether this is already open, in any of its variants.
     pub fn is_open(&self, w: &What, monitor: isize) -> bool {
@@ -3904,6 +3943,24 @@ impl App {
         if now.bar.zone(Island::Wallpaper).is_some() && was.bar.zone(Island::Wallpaper).is_none() {
             self.wallpaper();
         }
+        if was.widgets != now.widgets {
+            use smooth_core::widgets::WidgetKind;
+            if now.widgets.has_enabled(WidgetKind::System) && !was.widgets.has_enabled(WidgetKind::System) {
+                self.looks = 0;
+                self.later(Tick::Stats, 0);
+            }
+            if now.widgets.has_enabled(WidgetKind::Weather) && !was.widgets.has_enabled(WidgetKind::Weather) && self.st.weather.is_none() {
+                self.later(Tick::Weather, 0);
+            }
+            if now.widgets.has_enabled(WidgetKind::AiHub) && !was.widgets.has_enabled(WidgetKind::AiHub) {
+                self.later(Tick::Limits, 0);
+                self.later(Tick::AiApps, 0);
+            }
+            if now.widgets.has_enabled(WidgetKind::Online) && !was.widgets.has_enabled(WidgetKind::Online) {
+                self.later(Tick::Online, 0);
+                self.later(Tick::Github, 0);
+            }
+        }
         self.dirty = topic::ALL;
     }
 
@@ -4037,7 +4094,7 @@ impl App {
         tray::stop();
         smooth_platform::indicator::stop();
         self.tray_hover.end();
-        self.widgets = None;
+        self.widgets.clear();
         self.screens.clear();
         if !self.run.trial {
             taskbar::give_back(Duration::from_secs(2));

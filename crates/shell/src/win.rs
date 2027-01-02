@@ -136,11 +136,25 @@ pub fn wheel_lines() -> u32 {
     })
 }
 
+/// Pointer shape for interactive windows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cursor {
+    Arrow,
+    Text,
+    Move,
+    ResizeNwSe,
+    ResizeNeSw,
+}
+
+const PROP_WIDGET: PCWSTR = w!("SmoothDeskWidget");
+const PROP_DESK_BOTTOM: PCWSTR = w!("SmoothDeskBottom");
+const PROP_DESK_MOVING: PCWSTR = w!("SmoothDeskMoving");
+
 thread_local! {
     /// Asked once, until a setting of Windows changes.
     static LINES: Cell<Option<u32>> = const { Cell::new(None) };
     static QUEUE: RefCell<VecDeque<Ev>> = const { RefCell::new(VecDeque::new()) };
-    static TEXT_CURSOR: Cell<bool> = const { Cell::new(false) };
+    static CURSOR: Cell<Cursor> = const { Cell::new(Cursor::Arrow) };
     static HIGH: Cell<u16> = const { Cell::new(0) };
     static CALLED: Cell<bool> = const { Cell::new(false) };
     static WATCHED: Cell<isize> = const { Cell::new(0) };
@@ -189,15 +203,28 @@ fn finger(w: WPARAM) -> bool {
     let mut t = POINTER_INPUT_TYPE::default();
     unsafe { GetPointerType((w.0 & 0xffff) as u32, &mut t).is_ok() && t == PT_TOUCH }
 }
-/// The pointer over text: a text cursor.
-pub fn text_cursor(on: bool) {
-    if TEXT_CURSOR.replace(on) != on {
+fn cursor_id(c: Cursor) -> PCWSTR {
+    match c {
+        Cursor::Arrow => IDC_ARROW,
+        Cursor::Text => IDC_IBEAM,
+        Cursor::Move => IDC_SIZEALL,
+        Cursor::ResizeNwSe => IDC_SIZENWSE,
+        Cursor::ResizeNeSw => IDC_SIZENESW,
+    }
+}
+/// Update the active mouse cursor shape.
+pub fn set_cursor(c: Cursor) {
+    if CURSOR.replace(c) != c {
         unsafe {
-            if let Ok(c) = LoadCursorW(None, if on { IDC_IBEAM } else { IDC_ARROW }) {
-                SetCursor(Some(c));
+            if let Ok(cur) = LoadCursorW(None, cursor_id(c)) {
+                SetCursor(Some(cur));
             }
         }
     }
+}
+/// The pointer over text: a text cursor.
+pub fn text_cursor(on: bool) {
+    set_cursor(if on { Cursor::Text } else { Cursor::Arrow });
 }
 
 fn call_message() -> u32 {
@@ -216,7 +243,9 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         let [shell, explorer, call] = IDS.get();
         match m {
             WM_MOUSEMOVE => {
-                let_click_take_front(h);
+                if GetPropW(h, PROP_WIDGET).is_invalid() {
+                    let_click_take_front(h);
+                }
                 if WATCHED.replace(me) != me {
                     let mut t = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 };
                     let _ = TrackMouseEvent(&mut t);
@@ -258,12 +287,24 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 push(Ev::Wheel(me, Wheel::new((w.0 >> 16) as i16 as i32), x, y));
             }
             WM_SETCURSOR => {
-                if let Ok(c) = LoadCursorW(None, if TEXT_CURSOR.get() { IDC_IBEAM } else { IDC_ARROW }) {
+                if let Ok(c) = LoadCursorW(None, cursor_id(CURSOR.get())) {
                     SetCursor(Some(c));
                 }
                 return LRESULT(1);
             }
-            WM_MOUSEACTIVATE => return LRESULT(if takes_front(h) { MA_ACTIVATE } else { MA_NOACTIVATE } as isize),
+            WM_WINDOWPOSCHANGING if !GetPropW(h, PROP_DESK_BOTTOM).is_invalid() && GetPropW(h, PROP_DESK_MOVING).is_invalid() => {
+                if l.0 != 0 {
+                    let wp = &mut *(l.0 as *mut WINDOWPOS);
+                    wp.flags |= SWP_NOZORDER;
+                }
+                return DefWindowProcW(h, m, w, l);
+            }
+            WM_MOUSEACTIVATE => {
+                if !GetPropW(h, PROP_WIDGET).is_invalid() {
+                    return LRESULT(MA_NOACTIVATE as isize);
+                }
+                return LRESULT(if takes_front(h) { MA_ACTIVATE } else { MA_NOACTIVATE } as isize);
+            }
             // Answered here, a finger does not come back as a mouse that stays where it was lifted.
             WM_POINTERDOWN | WM_POINTERUPDATE | WM_POINTERUP if finger(w) => {
                 let flags = (w.0 >> 16) as u32;
@@ -554,14 +595,14 @@ pub fn desk_pair(x: i32, y: i32, w: i32, h: i32, topmost: bool) -> Result<(isize
         SetWindowRgn(input, Some(CreateRectRgn(0, 0, 0, 0)), false);
         for h in [show, input] {
             let _ = SetPropW(h, w!("NonRudeHWND"), Some(HANDLE(1 as _)));
+            let _ = SetPropW(h, PROP_WIDGET, Some(HANDLE(1 as _)));
+            if !topmost {
+                let _ = SetPropW(h, PROP_DESK_BOTTOM, Some(HANDLE(1 as _)));
+            }
             let on = BOOL(1);
             use windows::Win32::Graphics::Dwm::*;
             let _ = DwmSetWindowAttribute(h, DWMWA_USE_HOSTBACKDROPBRUSH, &on as *const _ as _, 4);
             let _ = DwmSetWindowAttribute(h, DWMWA_EXCLUDED_FROM_PEEK, &on as *const _ as _, 4);
-        }
-        if !topmost {
-            smooth_platform::wins::desktop_pin(id(show), false);
-            smooth_platform::wins::desktop_pin(id(input), false);
         }
         Ok((id(show), id(input)))
     }

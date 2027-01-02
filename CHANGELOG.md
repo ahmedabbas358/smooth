@@ -3,6 +3,21 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.8.1
+
+### Fixed
+
+- **Win32 Z-Order & `Win+D` Stability**: Replaced naive `HWND_BOTTOM` pinning with `desktop_pair_pin` (locates the real desktop host `Progman`/`WorkerW` owning `SHELLDLL_DefView` and keeps desktop widgets strictly above it and below normal app windows even after `Win+D`), fixed multi-monitor desktop-layer ping-pong using `SmoothDeskBottom`, added `top_pair_pin` so always-on-top widgets stay strictly below Smooth's overlay and menus, added `WM_WINDOWPOSCHANGING` (`SWP_NOZORDER`) guarding, and enforced `MA_NOACTIVATE` so widget clicks never steal focus.
+- **Reliable Position Persistence & Zero-Jitter Drag**: Stopped mutating `st.cfg` mid-drag (so final positions and sizes reliably save to `config.toml` on release), stopped rewriting the input window region (`mask()`) during active drags, preserved right-edge anchoring via `store_rect` / `set_size` / `cycle_size`, added `Esc` to cancel an active drag, and fixed `Act::WidgetResetPos` across all 9 widget kinds including `Media`.
+- **Lock Enforcement & RTL Resize Corners**: Enforced per-widget and global locks directly inside `hit_zone`, moved the resize handle to the bottom-left corner in RTL layouts, and fixed Media widget progress/transport layout direction and `44.0_f32` sizing.
+
+### Improved
+
+- **Multi-Monitor Desktop Widgets**: Upgraded `App::widgets` to `Vec<WidgetsHost>` with one host per active monitor, cross-monitor drag-and-drop preserving the grab offset, and a monitor picker in widget menus and Settings (filtered to active bar monitors).
+- **4-Edge Safe Areas & Smart Layout**: Added `safe_area` respecting all four bar edges (top, bottom, left, right), updated all 4 presets (`Windows Pro`, `Dev & AI`, `Minimal`, `Productivity`) to fit cleanly without overlap on both `1080p` and `150%` laptop (`1280×720`) displays, added `active_preset()` highlighting, smart `place_free` placement when toggling widgets on, and 1-click **Auto-arrange widgets**.
+- **Card Styles, Hover Controls & Interaction**: Added per-card `Glass`, `Frosted`, `Solid`, and `Minimal` styles, a hover-revealed header control pill (`Pin`, `Lock`, `Resize`, `Options`) with updated icons (`UNLOCK`, `RESIZE`, `ARRANGE`) and tooltips, tactile press feedback, scrollable overflow bodies with wheel and touch scrolling, long-press touch menu, fullscreen layer hiding without destroying HWNDs/surfaces, automatic data tick starts when enabling widgets, and synced-lyrics support for the Media widget.
+- **Complete Arabic Localization**: Added Arabic translations for all 12 new widget controls, styles, and empty states.
+
 ## 0.8.0
 
 ### New

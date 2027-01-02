@@ -576,19 +576,24 @@ fn page_rows(l: &mut List, p: Page) {
 }
 
 fn desktop_widgets(l: &mut List) {
-    use smooth_core::widgets::{WidgetKind, WidgetLayer, WidgetPreset, WidgetSize};
-    let cfg = &l.ui.st.cfg;
+    use smooth_core::widgets::{WidgetKind, WidgetLayer, WidgetPreset, WidgetSize, WidgetStyle};
+    let st = l.ui.st;
+    let cfg = &st.cfg;
     let wcfg = &cfg.widgets;
+    let active_p = wcfg.active_preset();
     l.section(tr("Desktop widgets"));
     l.toggle(tr("Show desktop widgets"), tr("Persistent glass cards pinned cleanly to your desktop or floating on top"), wcfg.enabled, |c| c.widgets.enabled ^= true);
     let presets = [
-        (tr("Windows Pro").into(), false, Act::WidgetPreset(WidgetPreset::WindowsPro)),
-        (tr("Dev & AI").into(), false, Act::WidgetPreset(WidgetPreset::DeveloperAi)),
-        (tr("Minimal").into(), false, Act::WidgetPreset(WidgetPreset::Minimal)),
-        (tr("Productivity").into(), false, Act::WidgetPreset(WidgetPreset::Productivity)),
-        (tr("Off").into(), !wcfg.enabled, Act::WidgetPreset(WidgetPreset::Off)),
+        (tr("Windows Pro").into(), active_p == Some(WidgetPreset::WindowsPro), Act::WidgetPreset(WidgetPreset::WindowsPro)),
+        (tr("Dev & AI").into(), active_p == Some(WidgetPreset::DeveloperAi), Act::WidgetPreset(WidgetPreset::DeveloperAi)),
+        (tr("Minimal").into(), active_p == Some(WidgetPreset::Minimal), Act::WidgetPreset(WidgetPreset::Minimal)),
+        (tr("Productivity").into(), active_p == Some(WidgetPreset::Productivity), Act::WidgetPreset(WidgetPreset::Productivity)),
+        (tr("Off").into(), !wcfg.enabled || active_p == Some(WidgetPreset::Off), Act::WidgetPreset(WidgetPreset::Off)),
     ];
     l.choose(tr("Workspace presets"), tr("Apply a curated widget layout in one click"), &presets);
+    if wcfg.enabled && wcfg.items.iter().any(|w| w.enabled) {
+        l.button(tr("Auto-arrange widgets"), tr("Neatly packs enabled widgets without overlapping"), tr("Arrange"), Act::WidgetArrange);
+    }
     l.toggle(tr("Snap to grid"), tr("Aligns widgets cleanly while dragging or resizing"), wcfg.snap_grid, |c| c.widgets.snap_grid ^= true);
     if wcfg.snap_grid {
         l.pick(tr("Grid size"), "", picks!(wcfg.grid_size, widgets.grid_size; "8 px" => 8.0, "16 px" => 16.0, "24 px" => 24.0, "32 px" => 32.0));
@@ -617,7 +622,8 @@ fn desktop_widgets(l: &mut List) {
                 WidgetSize::Wide => tr("Wide"),
                 WidgetSize::Large => tr("Large"),
             };
-            format!("{layer} · {sz}")
+            let style_lbl = tr(w.style.label());
+            format!("{layer} · {sz} · {style_lbl}")
         } else {
             tr("Hidden").into()
         };
@@ -656,15 +662,27 @@ fn desktop_widgets(l: &mut List) {
                         w.size == sz,
                         Act::Set(Rc::new(move |c| {
                             if let Some(x) = c.widgets.widget_mut(&wid) {
-                                x.size = sz;
-                                x.w = 0.0;
-                                x.h = 0.0;
+                                x.set_size(sz);
                             }
                         })),
                     )
                 })
                 .collect();
             l.choose(tr("Widget size"), "", &size_choices);
+            let style_choices: Vec<(String, bool, Act)> = WidgetStyle::ALL.into_iter().map(|st_val| (tr(st_val.label()).into(), w.style == st_val, Act::WidgetStyle(id.clone(), st_val))).collect();
+            l.choose(tr("Card style"), "", &style_choices);
+            l.switch(tr("Lock position"), "", w.locked, Act::WidgetLock(id.clone()));
+            let mons: Vec<_> = st.displays.iter().filter(|d| st.bars.contains(&d.monitor)).collect();
+            if mons.len() > 1 {
+                let mon_choices: Vec<(String, bool, Act)> = mons
+                    .into_iter()
+                    .map(|d| {
+                        let active = w.monitor == d.key || (w.monitor.is_empty() && d.monitor == st.main);
+                        (d.name.clone(), active, Act::WidgetMonitor(id.clone(), d.key.clone()))
+                    })
+                    .collect();
+                l.choose(tr("Monitor"), "", &mon_choices);
+            }
         }
     }
 }

@@ -431,6 +431,10 @@ pub enum Act {
     WidgetLock(String),
     WidgetCycleSize(String),
     WidgetOpacity(String, f32),
+    WidgetStyle(String, smooth_core::widgets::WidgetStyle),
+    WidgetMonitor(String, String),
+    WidgetArrange,
+    WidgetResetPos(String),
     WidgetHide(String),
     WidgetRefresh(String),
     RefreshAiApps,
@@ -773,6 +777,8 @@ pub struct State {
     pub found: crate::jobs::Found,
     /// Detected AI programs on this PC (installed, running, local Ollama/LM Studio models).
     pub ai_apps: Vec<smooth_core::ai_apps::AiApp>,
+    /// Currently hovered persistent desktop widget ID (reveals header controls and Minimal glass).
+    pub widget_hover: Option<String>,
     /// Live online hub feeds (RSS headlines, status pings, quotes, custom metrics).
     pub online: smooth_core::online::OnlineData,
     /// Smooth's own live resource telemetry for the <= 5% CPU/RAM budget indicator.
@@ -981,6 +987,7 @@ impl State {
             accounts: vec![],
             found: Default::default(),
             ai_apps: vec![],
+            widget_hover: None,
             online: Default::default(),
             own_cpu: 0.0,
             own_ram_bytes: os::util::memory_bytes(),

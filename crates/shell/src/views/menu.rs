@@ -297,22 +297,36 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
                 let active = (w.opacity - val).abs() < 0.08;
                 i(if active { g::CHECK } else { NONE }, &format!("{} {}%", tr("Opacity"), pct), Act::WidgetOpacity(id.clone(), val))
             };
-            vec![
+            let mut v = vec![
                 says(QUESTION, title),
                 None,
                 i(if top { g::UNPIN } else { g::PIN }, if top { tr("Pin to desktop") } else { tr("Pin on top") }, Act::WidgetPinTop(id.clone())),
-                i(if w.locked { g::CHECK } else { g::LOCK }, if w.locked { tr("Unlock position") } else { tr("Lock position") }, Act::WidgetLock(id.clone())),
-                i(g::APPS, &format!("{}: {}", tr("Widget size"), size_label), Act::WidgetCycleSize(id.clone())),
+                i(if w.locked { g::UNLOCK } else { g::LOCK }, if w.locked { tr("Unlock position") } else { tr("Lock position") }, Act::WidgetLock(id.clone())),
+                i(g::RESIZE, &format!("{}: {}", tr("Widget size"), size_label), Act::WidgetCycleSize(id.clone())),
                 i(g::REFRESH, tr("Refresh"), Act::WidgetRefresh(id.clone())),
                 None,
-                op_item(65, 0.65),
-                op_item(85, 0.85),
-                op_item(94, 0.94),
-                op_item(100, 1.0),
+            ];
+            for st_val in smooth_core::widgets::WidgetStyle::ALL {
+                v.push(i(if w.style == st_val { g::CHECK } else { g::BRUSH }, tr(st_val.label()), Act::WidgetStyle(id.clone(), st_val)));
+            }
+            v.extend([None, op_item(65, 0.65), op_item(85, 0.85), op_item(94, 0.94), op_item(100, 1.0)]);
+            let mons: Vec<_> = st.displays.iter().filter(|d| st.bars.contains(&d.monitor)).collect();
+            if mons.len() > 1 {
+                v.push(None);
+                for d in mons {
+                    let active = w.monitor == d.key || (w.monitor.is_empty() && d.monitor == st.main);
+                    v.push(i(if active { g::CHECK } else { g::SCREEN }, &format!("{}: {}", tr("Move to monitor"), d.name), Act::WidgetMonitor(id.clone(), d.key.clone())));
+                }
+            }
+            v.extend([
+                None,
+                i(g::ARRANGE, tr("Auto-arrange widgets"), Act::WidgetArrange),
+                i(g::BACK, tr("Reset position"), Act::WidgetResetPos(id.clone())),
                 None,
                 i(g::SETTINGS, tr("Manage desktop widgets"), Act::Open(What::Settings(Page::Widgets))),
                 bad(g::HIDE, tr("Hide widget"), Act::WidgetHide(id.clone())),
-            ]
+            ]);
+            v
         }
         Menu::Drive => {
             let bar = &st.cfg.bar;

@@ -71,6 +71,10 @@ fn brings_nothing(a: &Act) -> bool {
             | Act::WidgetLock(_)
             | Act::WidgetCycleSize(_)
             | Act::WidgetOpacity(..)
+            | Act::WidgetStyle(..)
+            | Act::WidgetMonitor(..)
+            | Act::WidgetArrange
+            | Act::WidgetResetPos(_)
             | Act::WidgetHide(_)
             | Act::WidgetRefresh(_)
             | Act::RefreshAiApps
@@ -94,6 +98,9 @@ impl App {
         self.close(false);
         if !taskbar::toggle_desktop() {
             self.say(tr("Show desktop"), tr("That did not work"));
+        } else {
+            self.maintain_widgets_zorder();
+            self.later(Tick::Look, 120);
         }
     }
     /// Does something with the virtual desktops, or says that Windows did not take it.
@@ -792,9 +799,24 @@ impl App {
                 self.set(|c| c.widgets.apply_preset(preset));
             }
             Act::WidgetToggle(kind) => {
-                self.set(|c| {
-                    c.widgets.toggle_kind(kind);
-                });
+                let known: Vec<String> = self.widgets.iter().map(|w| w.monitor_key.clone()).collect();
+                let target = self
+                    .widgets
+                    .iter()
+                    .find(|w| w.m.id == self.st.monitor)
+                    .or_else(|| self.widgets.iter().find(|w| w.is_primary))
+                    .or_else(|| self.widgets.first())
+                    .map(|w| (w.safe_area(&self.st), w.monitor_key.clone(), w.is_primary));
+                if let Some((area, key, is_primary)) = target {
+                    self.set(|c| {
+                        let refs: Vec<&str> = known.iter().map(String::as_str).collect();
+                        c.widgets.toggle_kind_in(kind, area, &key, is_primary, &refs);
+                    });
+                } else {
+                    self.set(|c| {
+                        c.widgets.toggle_kind(kind);
+                    });
+                }
             }
             Act::WidgetPinTop(id) => {
                 self.set(|c| {
@@ -816,9 +838,7 @@ impl App {
             Act::WidgetCycleSize(id) => {
                 self.set(|c| {
                     if let Some(w) = c.widgets.widget_mut(&id) {
-                        w.size = w.size.next();
-                        w.w = 0.0;
-                        w.h = 0.0;
+                        w.cycle_size();
                     }
                 });
             }
@@ -826,6 +846,87 @@ impl App {
                 self.set(|c| {
                     if let Some(w) = c.widgets.widget_mut(&id) {
                         w.opacity = alpha.clamp(0.30, 1.0);
+                    }
+                });
+            }
+            Act::WidgetStyle(id, style) => {
+                self.set(|c| {
+                    if let Some(w) = c.widgets.widget_mut(&id) {
+                        w.style = style;
+                    }
+                });
+            }
+            Act::WidgetMonitor(id, mon_key) => {
+                let known: Vec<String> = self.widgets.iter().map(|w| w.monitor_key.clone()).collect();
+                let target =
+                    self.widgets.iter().find(|w| if mon_key.is_empty() { w.is_primary } else { w.monitor_key == mon_key }).map(|w| (w.safe_area(&self.st), w.monitor_key.clone(), w.is_primary));
+                self.set(|c| {
+                    if let Some((area, tkey, is_primary)) = target {
+                        let refs: Vec<&str> = known.iter().map(String::as_str).collect();
+                        let existing: Vec<Rect> = c
+                            .widgets
+                            .items
+                            .iter()
+                            .filter(|w| w.enabled && w.id != id && smooth_core::widgets::WidgetsCfg::belongs_to(w, &tkey, is_primary, &refs))
+                            .map(|w| w.resolve_in(area))
+                            .collect();
+                        let (grid, snap_on) = (c.widgets.grid_size, c.widgets.snap_grid);
+                        if let Some(w) = c.widgets.widget_mut(&id) {
+                            w.monitor = mon_key;
+                            let cand = w.resolve_in(area);
+                            if existing.iter().any(|e| smooth_core::widgets::rects_overlap(*e, cand, 8.0)) {
+                                let placed = smooth_core::widgets::place_free(&existing, w.size_px(), area, 12.0, grid, snap_on, w.x < 0.0 || cand.cx() >= area.cx());
+                                w.store_rect(placed, area, false);
+                            } else {
+                                w.store_rect(cand, area, false);
+                            }
+                        }
+                    } else if let Some(w) = c.widgets.widget_mut(&id) {
+                        w.monitor = mon_key;
+                    }
+                });
+            }
+            Act::WidgetArrange => {
+                let hosts: Vec<(Rect, String, bool)> = self.widgets.iter().map(|w| (w.safe_area(&self.st), w.monitor_key.clone(), w.is_primary)).collect();
+                let known: Vec<String> = hosts.iter().map(|(_, k, _)| k.clone()).collect();
+                self.set(|c| {
+                    let refs: Vec<&str> = known.iter().map(String::as_str).collect();
+                    for (area, key, is_primary) in &hosts {
+                        c.widgets.arrange_in(*area, key, *is_primary, &refs);
+                    }
+                });
+            }
+            Act::WidgetResetPos(id) => {
+                use smooth_core::widgets::{place_free, preset_items, rects_overlap, WidgetPreset, WidgetsCfg};
+                let all_presets = [WidgetPreset::WindowsPro, WidgetPreset::DeveloperAi, WidgetPreset::Productivity, WidgetPreset::Minimal];
+                let hosts: Vec<(Rect, String, bool)> = self.widgets.iter().map(|w| (w.safe_area(&self.st), w.monitor_key.clone(), w.is_primary)).collect();
+                let known: Vec<String> = hosts.iter().map(|(_, k, _)| k.clone()).collect();
+                self.set(|c| {
+                    let found_def = c.widgets.widget(&id).map(|w| w.kind).and_then(|kind| all_presets.into_iter().find_map(|p| preset_items(p).into_iter().find(|d| d.kind == kind)));
+                    if let Some(def) = found_def {
+                        if let Some(w) = c.widgets.widget_mut(&id) {
+                            w.x = def.x;
+                            w.y = def.y;
+                            w.size = def.size;
+                            w.w = 0.0;
+                            w.h = 0.0;
+                        }
+                    } else if let Some((area, key, is_primary)) = hosts.iter().find(|(_, _, p)| *p).or(hosts.first()).cloned() {
+                        let refs: Vec<&str> = known.iter().map(String::as_str).collect();
+                        let existing: Vec<Rect> =
+                            c.widgets.items.iter().filter(|w| w.enabled && w.id != id && WidgetsCfg::belongs_to(w, &key, is_primary, &refs)).map(|w| w.resolve_in(area)).collect();
+                        let (grid, snap_on) = (c.widgets.grid_size, c.widgets.snap_grid);
+                        if let Some(w) = c.widgets.widget_mut(&id) {
+                            w.w = 0.0;
+                            w.h = 0.0;
+                            let cand = w.resolve_in(area);
+                            let placed = if existing.iter().any(|e| rects_overlap(*e, cand, 8.0)) {
+                                place_free(&existing, w.size_px(), area, 12.0, grid, snap_on, true)
+                            } else {
+                                place_free(&[], w.size_px(), area, 12.0, grid, snap_on, true)
+                            };
+                            w.store_rect(placed, area, false);
+                        }
                     }
                 });
             }

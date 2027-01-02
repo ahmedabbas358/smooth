@@ -647,6 +647,137 @@ pub fn visible(h: isize) -> bool {
 pub fn is_topmost(h: isize) -> bool {
     h != 0 && WINDOW_EX_STYLE(unsafe { GetWindowLongW(hwnd(h), GWL_EXSTYLE) } as u32).contains(WS_EX_TOPMOST)
 }
+const DESK_MOVING: PCWSTR = w!("SmoothDeskMoving");
+const DESK_BOTTOM: PCWSTR = w!("SmoothDeskBottom");
+
+/// Finds the desktop host window (`Progman` or the `WorkerW` that owns `SHELLDLL_DefView`).
+fn desktop_host() -> Option<HWND> {
+    unsafe {
+        let progman = GetShellWindow();
+        if !progman.is_invalid() && FindWindowExW(Some(progman), None, w!("SHELLDLL_DefView"), None).is_ok_and(|h| !h.is_invalid()) {
+            return Some(progman);
+        }
+        let mut after: Option<HWND> = None;
+        for _ in 0..128 {
+            let Ok(worker) = FindWindowExW(None, after, w!("WorkerW"), None) else { break };
+            if worker.is_invalid() {
+                break;
+            }
+            if FindWindowExW(Some(worker), None, w!("SHELLDLL_DefView"), None).is_ok_and(|h| !h.is_invalid()) {
+                return Some(worker);
+            }
+            after = Some(worker);
+        }
+        (!progman.is_invalid()).then_some(progman)
+    }
+}
+
+/// Pin a desktop-layer widget `(show, input)` pair strictly above the desktop host and strictly
+/// below normal application windows (so Win+D raises widgets with the desktop instead of hiding them).
+pub fn desktop_pair_pin(show: isize, input: isize) {
+    if show == 0 || input == 0 {
+        return;
+    }
+    let (h_show, h_input) = (hwnd(show), hwnd(input));
+    let desktop = desktop_host();
+    unsafe {
+        let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
+        let target_after = match desktop {
+            Some(desk) => {
+                let mut cur = GetWindow(desk, GW_HWNDPREV).ok();
+                let mut found = None;
+                for _ in 0..512 {
+                    let Some(w) = cur else { break };
+                    if w.is_invalid() {
+                        break;
+                    }
+                    let is_desk_pair = w == h_show || w == h_input || !GetPropW(w, DESK_BOTTOM).is_invalid();
+                    if !is_desk_pair && !is_topmost(id(w)) {
+                        found = Some(w);
+                        break;
+                    }
+                    cur = GetWindow(w, GW_HWNDPREV).ok();
+                }
+                // Fast-path no-op if already non-topmost and ordered `... -> found -> [desk pairs: input -> show] -> desk`.
+                if !is_topmost(input) && !is_topmost(show) && GetWindow(h_input, GW_HWNDNEXT).ok() == Some(h_show) {
+                    let mut down = GetWindow(h_show, GW_HWNDNEXT).ok();
+                    for _ in 0..64 {
+                        let Some(w) = down else { break };
+                        if w.is_invalid() || GetPropW(w, DESK_BOTTOM).is_invalid() {
+                            break;
+                        }
+                        down = GetWindow(w, GW_HWNDNEXT).ok();
+                    }
+                    let mut up = GetWindow(h_input, GW_HWNDPREV).ok();
+                    for _ in 0..64 {
+                        let Some(w) = up else { break };
+                        if w.is_invalid() || GetPropW(w, DESK_BOTTOM).is_invalid() {
+                            break;
+                        }
+                        up = GetWindow(w, GW_HWNDPREV).ok();
+                    }
+                    let down_ok = down == Some(desk);
+                    let up_ok = match found {
+                        Some(t) => up == Some(t),
+                        None => up.is_none_or(|w| w.is_invalid() || is_topmost(id(w))),
+                    };
+                    if down_ok && up_ok {
+                        return;
+                    }
+                }
+                // HWND_NOTOPMOST is a no-op for already non-topmost windows; use HWND_TOP after clearing topmost
+                // so Win+D desktop raises actually keep desktop widgets above Progman/WorkerW.
+                found.unwrap_or(HWND_TOP)
+            }
+            None => HWND_BOTTOM,
+        };
+        let _ = SetPropW(h_input, DESK_MOVING, Some(HANDLE(1 as _)));
+        let _ = SetPropW(h_show, DESK_MOVING, Some(HANDLE(1 as _)));
+        if is_topmost(input) {
+            let _ = SetWindowPos(h_input, Some(HWND_NOTOPMOST), 0, 0, 0, 0, flags);
+        }
+        if is_topmost(show) {
+            let _ = SetWindowPos(h_show, Some(HWND_NOTOPMOST), 0, 0, 0, 0, flags);
+        }
+        let _ = SetWindowPos(h_input, Some(target_after), 0, 0, 0, 0, flags);
+        let _ = SetWindowPos(h_show, Some(h_input), 0, 0, 0, 0, flags);
+        let _ = RemovePropW(h_input, DESK_MOVING);
+        let _ = RemovePropW(h_show, DESK_MOVING);
+    }
+}
+
+/// Pin an always-on-top widget `(show, input)` pair in the topmost band, strictly below Smooth's
+/// bar/panel overlay window when visible so panels and context menus are never covered by widgets.
+pub fn top_pair_pin(show: isize, input: isize, below_overlay: isize) {
+    if show == 0 || input == 0 {
+        return;
+    }
+    let (h_show, h_input) = (hwnd(show), hwnd(input));
+    let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
+    unsafe {
+        if below_overlay != 0 && visible(below_overlay) && is_topmost(below_overlay) {
+            let h_overlay = hwnd(below_overlay);
+            if is_topmost(input) && is_topmost(show) && GetWindow(h_overlay, GW_HWNDNEXT).ok() == Some(h_input) && GetWindow(h_input, GW_HWNDNEXT).ok() == Some(h_show) {
+                return;
+            }
+            if !is_topmost(input) {
+                let _ = SetWindowPos(h_input, Some(HWND_TOPMOST), 0, 0, 0, 0, flags);
+            }
+            if !is_topmost(show) {
+                let _ = SetWindowPos(h_show, Some(HWND_TOPMOST), 0, 0, 0, 0, flags);
+            }
+            let _ = SetWindowPos(h_input, Some(h_overlay), 0, 0, 0, 0, flags);
+            let _ = SetWindowPos(h_show, Some(h_input), 0, 0, 0, 0, flags);
+        } else {
+            if is_topmost(input) && is_topmost(show) && GetWindow(h_input, GW_HWNDNEXT).ok() == Some(h_show) {
+                return;
+            }
+            let _ = SetWindowPos(h_input, Some(HWND_TOPMOST), 0, 0, 0, 0, flags);
+            let _ = SetWindowPos(h_show, Some(h_input), 0, 0, 0, 0, flags);
+        }
+    }
+}
+
 /// Place a desktop widget window either cleanly on the desktop (`HWND_BOTTOM`, non-topmost)
 /// or pinned above regular windows (`HWND_TOPMOST`) without ever stealing focus.
 pub fn desktop_pin(h: isize, on_top: bool) {

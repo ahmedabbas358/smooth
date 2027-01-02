@@ -6,6 +6,7 @@ use crate::state::*;
 use crate::ui::*;
 use smooth_compose::Align;
 use smooth_core::ai_apps::AiApp;
+use smooth_core::config::Island;
 use smooth_core::i18n::{capital, tr, weekday_short};
 use smooth_core::online::{format_price, github_summary};
 use smooth_core::widgets::{format_world_time, DesktopWidget, WidgetKind, WidgetLayer, WidgetSize};
@@ -13,7 +14,8 @@ use smooth_core::{rect, Rect};
 use smooth_platform::media::Cmd;
 
 const PAD: f32 = 14.0;
-const HEADER_H: f32 = 28.0;
+const VERT_PAD: f32 = 10.0;
+const HEADER_H: f32 = 26.0;
 
 pub fn icon_of(kind: WidgetKind) -> char {
     match kind {
@@ -46,19 +48,19 @@ pub fn size(st: &State, id: &str) -> (f32, f32) {
     st.cfg.widgets.widget(id).map_or((296.0, 168.0), DesktopWidget::size_px)
 }
 
-pub fn topics_for(id: &str) -> u32 {
+pub fn topics_for(st: &State, id: &str) -> u32 {
     use crate::views::topic::*;
-    match id {
-        "clock" => CLOCK | SECOND | AGENDA | VIEW,
-        "system" => STATS | POWER | VIEW,
-        "ai_hub" => LIMITS | APPS | CLOCK | VIEW,
-        "weather" => WEATHER | VIEW,
-        "media" => MEDIA | SOUND | ICONS | VIEW,
-        "tasks" => LISTS | TIMER | CLOCK | VIEW,
-        "apps" => APPS | ICONS | VIEW,
-        "online" => ONLINE | GITHUB | NET | CLOCK | VIEW,
-        "notes" => VIEW | EDIT,
-        _ => ALL,
+    let Some(w) = st.cfg.widgets.widget(id) else { return ALL };
+    match w.kind {
+        WidgetKind::Clock => CLOCK | AGENDA | VIEW | if st.cfg.status.seconds { SECOND } else { 0 },
+        WidgetKind::System => STATS | POWER | VIEW,
+        WidgetKind::AiHub => LIMITS | APPS | ICONS | CLOCK | VIEW,
+        WidgetKind::Weather => WEATHER | VIEW,
+        WidgetKind::Media => MEDIA | SOUND | ICONS | VIEW,
+        WidgetKind::Tasks => LISTS | TIMER | CLOCK | VIEW,
+        WidgetKind::Apps => APPS | ICONS | VIEW,
+        WidgetKind::Online => ONLINE | GITHUB | NET | CLOCK | VIEW,
+        WidgetKind::Notes => VIEW | EDIT,
     }
 }
 
@@ -66,33 +68,46 @@ pub fn draw(ui: &mut Ui, id: &str) {
     let Some(w) = ui.st.cfg.widgets.widget(id).cloned() else { return };
     let c = ui.c;
     let full = ui.p.area();
-    let mut a = full.inset(PAD, 11.0);
-
-    // Header strip: icon, title, and compact hover-friendly controls (pin top, lock, size, menu).
-    let mut head = a.cut_top(HEADER_H);
+    let mut a = full.inset(PAD, VERT_PAD);
+    let hovered = ui.st.widget_hover.as_deref() == Some(w.id.as_str());
     let locked = w.locked || ui.st.cfg.widgets.lock_all;
     let top = w.layer == WidgetLayer::Top;
 
-    // Right-aligned micro control buttons inside header.
-    let menu_r = head.cut_right(24.0).center(22.0, 22.0);
-    ui.icon_button(menu_r, g::MORE, tr("Widget options"), Act::Open(What::Menu(Menu::DeskWidget(w.id.clone()))));
-    let size_r = head.cut_right(24.0).center(22.0, 22.0);
-    ui.icon_button(size_r, g::SCREEN, tr("Cycle size"), Act::WidgetCycleSize(w.id.clone()));
-    let lock_r = head.cut_right(24.0).center(22.0, 22.0);
-    let lock_btn = ui.icon_button(lock_r, if locked { g::LOCK } else { g::EDIT }, if locked { tr("Unlock widget") } else { tr("Lock widget") }, Act::WidgetLock(w.id.clone()));
-    lock_btn.role = Role::Toggle(locked);
-    let pin_r = head.cut_right(24.0).center(22.0, 22.0);
-    let pin_btn = ui.icon_button(pin_r, if top { g::UNPIN } else { g::PIN }, if top { tr("Pin to desktop") } else { tr("Pin on top") }, Act::WidgetPinTop(w.id.clone()));
-    pin_btn.role = Role::Toggle(top);
+    // Header strip: kind icon + title, with compact status indicators at rest and a full control pill on hover.
+    let mut head = a.cut_top(HEADER_H);
+    if hovered {
+        let pill_r = head.cut_right(94.0).center(94.0, 22.0);
+        ui.plate(pill_r, 11.0, c.card);
+        let mut p = pill_r.inset(3.0, 0.0);
+        let menu_r = p.cut_right(22.0).center(20.0, 20.0);
+        ui.icon_button(menu_r, g::MORE, tr("Widget options"), Act::Open(What::Menu(Menu::DeskWidget(w.id.clone()))));
+        let size_r = p.cut_right(22.0).center(20.0, 20.0);
+        ui.icon_button(size_r, g::RESIZE, tr("Cycle size"), Act::WidgetCycleSize(w.id.clone()));
+        let lock_r = p.cut_right(22.0).center(20.0, 20.0);
+        let lock_btn = ui.icon_button(lock_r, if locked { g::LOCK } else { g::UNLOCK }, if locked { tr("Unlock widget") } else { tr("Lock widget") }, Act::WidgetLock(w.id.clone()));
+        lock_btn.role = Role::Toggle(locked);
+        let pin_r = p.cut_right(22.0).center(20.0, 20.0);
+        let pin_btn = ui.icon_button(pin_r, if top { g::UNPIN } else { g::PIN }, if top { tr("Pin to desktop") } else { tr("Pin on top") }, Act::WidgetPinTop(w.id.clone()));
+        pin_btn.role = Role::Toggle(top);
+    } else {
+        let menu_r = head.cut_right(22.0).center(20.0, 20.0);
+        ui.icon_button(menu_r, g::MORE, tr("Widget options"), Act::Open(What::Menu(Menu::DeskWidget(w.id.clone()))));
+        if locked {
+            ui.p.icon(g::LOCK, head.cut_right(16.0), 10.5, c.faint);
+        }
+        if top {
+            ui.p.icon(g::PIN, head.cut_right(16.0), 10.5, c.accent);
+        }
+    }
 
-    ui.p.icon(icon_of(w.kind), head.cut_left(18.0), 13.0, if top { c.accent } else { c.dim });
+    ui.p.icon(icon_of(w.kind), head.cut_left(16.0), 12.5, if top { c.accent } else { c.dim });
     head.cut_left(6.0);
     let title = if w.title.trim().is_empty() { label_of(w.kind) } else { w.title.as_str() };
     ui.text(title, head, 12.5, 600, c.text);
 
     // Subtle divider under header.
     ui.p.fill(rect(a.x, a.y + 1.0, a.w, 1.0), 0.0, c.line);
-    a.cut_top(8.0);
+    a.cut_top(6.0);
 
     match w.kind {
         WidgetKind::Clock => draw_clock(ui, a, &w),
@@ -106,31 +121,64 @@ pub fn draw(ui: &mut Ui, id: &str) {
         WidgetKind::Notes => draw_notes(ui, a, &w),
     }
 
-    // Subtle resize corner indicator when unlocked.
+    // Subtle trailing resize corner dots when unlocked (mirrored automatically in RTL by Painter).
     if !locked {
         let gx = full.right() - 10.0;
         let gy = full.bottom() - 10.0;
-        ui.p.circle(gx, gy, 1.6, c.faint.alpha(0.55));
-        ui.p.circle(gx - 5.0, gy, 1.3, c.faint.alpha(0.35));
-        ui.p.circle(gx, gy - 5.0, 1.3, c.faint.alpha(0.35));
+        let a1 = if hovered { 0.85 } else { 0.45 };
+        let a2 = if hovered { 0.60 } else { 0.28 };
+        ui.p.circle(gx, gy, 1.6, c.faint.alpha(a1));
+        ui.p.circle(gx - 5.0, gy, 1.3, c.faint.alpha(a2));
+        ui.p.circle(gx, gy - 5.0, 1.3, c.faint.alpha(a2));
+    }
+}
+
+/// Renders scrollable overflow body content for widgets whose content exceeds their card height.
+pub fn body(ui: &mut Ui, id: &str) {
+    let Some(w) = ui.st.cfg.widgets.widget(id).cloned() else { return };
+    let a = ui.p.area();
+    match w.kind {
+        WidgetKind::AiHub => body_ai_hub(ui, a),
+        WidgetKind::Tasks => body_tasks(ui, a),
+        WidgetKind::Apps => body_apps(ui, a, &w),
+        WidgetKind::Online => body_online(ui, a),
+        WidgetKind::Notes => {
+            ui.para(&w.note, a, 12.5, ui.c.text);
+        }
+        _ => {}
     }
 }
 
 fn draw_clock(ui: &mut Ui, mut a: Rect, w: &DesktopWidget) {
     let (st, c) = (ui.st, ui.c);
     let time = st.bar_clock(st.now);
-    let big = if a.h >= 120.0 { 36.0 } else { 28.0 };
-    ui.text(&time, a.cut_top(big + 8.0), big, 600, c.text);
+
+    // Reserve world clocks footer first so they never push out the clock or date.
+    let footer = if !w.zones.is_empty() && a.h >= 88.0 { Some(a.cut_bottom(32.0)) } else { None };
+    if footer.is_some() {
+        a.cut_bottom(4.0);
+    }
+
+    let big = if a.h >= 66.0 {
+        34.0
+    } else if a.h >= 54.0 {
+        28.0
+    } else {
+        24.0
+    };
+    let time_r = a.cut_top(big + 6.0);
+    ui.text(&time, time_r, big, 600, c.text);
 
     let today = st.today();
     let date_line = match st.second(today) {
         Some(sec) => format!("{}  ·  {} {}", st.long_date(today), sec.number, sec.month),
         None => st.long_date(today),
     };
-    ui.text(&date_line, a.cut_top(20.0), 12.5, 400, c.dim);
+    let date_r = a.cut_top(18.0);
+    ui.text(&date_line, date_r, 12.0, 400, c.dim);
+    ui.spot(rect(time_r.x, time_r.y, time_r.w, date_r.bottom() - time_r.y), tr("Calendar"), 8.0, Act::Open(What::Calendar));
 
-    // Upcoming event preview if there's room.
-    if a.h >= 54.0 {
+    if a.h >= 28.0 {
         let agenda = st.agenda(today);
         if let Some(ev) = agenda.iter().find(|e| e.1 >= st.now) {
             a.cut_top(4.0);
@@ -140,14 +188,14 @@ fn draw_clock(ui: &mut Ui, mut a: Rect, w: &DesktopWidget) {
             let when = st.clock(smooth_core::date::minutes(ev.0));
             ui.text(&when, inner.cut_left(46.0), 11.5, 600, c.accent);
             ui.text(&ev.2, inner, 11.5, 400, c.text);
+            ui.spot(row, &ev.2, 8.0, Act::Open(What::Calendar));
         }
     }
 
-    // World clocks footer strip.
-    if !w.zones.is_empty() && a.h >= 34.0 {
-        let row = a.cut_bottom(32.0);
+    if let Some(row) = footer {
         let utc_secs = utc(st);
-        let cols = w.zones.len().min(3);
+        let max_cols = if row.w >= 320.0 { 4 } else { 3 };
+        let cols = w.zones.len().min(max_cols);
         for (z, col_r) in w.zones.iter().take(cols).zip(row.columns(cols, 6.0)) {
             ui.plate(col_r, 9.0, c.card);
             let t = format_world_time(utc_secs, z.offset_mins, st.h24());
@@ -163,40 +211,54 @@ fn draw_system(ui: &mut Ui, mut a: Rect) {
     let ram = part(s.mem_used, s.mem_total);
     let gpu = s.gpus.first().map(|g| g.load);
 
-    // Compact CPU / RAM / GPU meters.
-    let meter_row = |ui: &mut Ui, a: &mut Rect, label: &str, v: f32, detail: &str| {
-        if a.h < 28.0 {
+    // Reserve Smooth <= 5% eco badge + 1-click Trim button first so it always remains visible.
+    let foot = (a.h >= 34.0).then(|| {
+        let f = a.cut_bottom(28.0);
+        a.cut_bottom(4.0);
+        f
+    });
+
+    let meter_row = |ui: &mut Ui, a: &mut Rect, label: &str, v: f32, detail: &str, island: Island| {
+        if a.h < 25.0 {
             return;
         }
-        let mut r = a.cut_top(28.0);
-        let mut top = r.cut_top(16.0);
+        let mut r = a.cut_top(26.0);
+        let row_full = r;
+        let mut top = r.cut_top(15.0);
         let dw = ui.p.measure(detail, 11.5, 600) + 4.0;
         ui.right(detail, top.cut_right(dw), 11.5, 600, if v > 0.85 { c.warn } else { c.text });
         ui.text(label, top, 11.5, 400, c.dim);
         let bar = rect(r.x, r.y + 3.0, r.w, 5.0);
         ui.p.fill(bar, 2.5, load_track(&c, v));
-        ui.p.fill(rect(bar.x, bar.y, (bar.w * v.clamp(0.0, 1.0)).max(5.0), 5.0), 2.5, load_color(&c, v));
-        a.cut_top(4.0);
+        if v > 0.001 {
+            ui.p.fill(rect(bar.x, bar.y, (bar.w * v.clamp(0.0, 1.0)).max(4.0), 5.0), 2.5, load_color(&c, v));
+        }
+        ui.spot(row_full, label, 6.0, Act::Open(What::Widget(island)));
+        a.cut_top(3.0);
     };
 
-    meter_row(ui, &mut a, tr("Processor"), s.cpu, &percent(s.cpu));
-    meter_row(ui, &mut a, tr("Memory"), ram, &format!("{} ({})", percent(ram), bytes(s.mem_used)));
+    meter_row(ui, &mut a, tr("Processor"), s.cpu, &percent(s.cpu), Island::Cpu);
+    meter_row(ui, &mut a, tr("Memory"), ram, &format!("{} ({})", percent(ram), bytes(s.mem_used)), Island::Memory);
     if let Some(g) = gpu {
-        meter_row(ui, &mut a, tr("Graphics card"), g, &percent(g));
+        meter_row(ui, &mut a, tr("Graphics card"), g, &percent(g), Island::Gpu);
     }
-    if a.h >= 24.0 && (s.down > 0.0 || s.up > 0.0) {
-        let net = a.cut_top(20.0);
+    if a.h >= 25.0 {
+        if let Some(disk) = s.disks.first().filter(|d| d.total > 0) {
+            let used = disk.total.saturating_sub(disk.free);
+            let frac = part(used, disk.total);
+            meter_row(ui, &mut a, &disk.name(), frac, &percent(frac), Island::Disk);
+        }
+    }
+    if a.h >= 20.0 && (s.down > 0.0 || s.up > 0.0) {
+        let net = a.cut_top(19.0);
         let down = format!("↓ {}", speed(&st.cfg.bar, s.down));
         let up = format!("↑ {}", speed(&st.cfg.bar, s.up));
         let cols = net.columns(2, 6.0);
-        ui.text(&down, cols[0], 11.5, 600, c.accent);
-        ui.right(&up, cols[1], 11.5, 600, c.good);
-        a.cut_top(4.0);
+        ui.text(&down, cols[0], 11.0, 600, c.accent);
+        ui.right(&up, cols[1], 11.0, 600, c.good);
     }
 
-    // Smooth <= 5% CPU/RAM eco badge + 1-click Trim button.
-    if a.h >= 30.0 {
-        let foot = a.cut_bottom(30.0);
+    if let Some(foot) = foot {
         ui.plate(foot, 10.0, c.card);
         let mut inner = foot.inset(8.0, 0.0);
         let trim = tr("Trim");
@@ -214,14 +276,15 @@ fn draw_system(ui: &mut Ui, mut a: Rect) {
     }
 }
 
+const AI_ROW_H: f32 = 46.0;
+const AI_ROW_GAP: f32 = 6.0;
+
 fn draw_ai_hub(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
     let apps = st.merged_ai_apps();
-    let now = utc(st);
 
-    // Top summary pill + refresh button.
-    let mut bar = a.cut_top(24.0);
-    ui.icon_button(bar.cut_right(24.0).center(22.0, 22.0), g::REFRESH, tr("Refresh AI tools"), Act::RefreshAiApps);
+    let mut bar = a.cut_top(22.0);
+    ui.icon_button(bar.cut_right(22.0).center(20.0, 20.0), g::REFRESH, tr("Refresh AI tools"), Act::RefreshAiApps);
     let running = apps.iter().filter(|x| x.running).count();
     let waiting: usize = apps.iter().map(|x| x.waiting_agents).sum();
     let summary = if waiting > 0 {
@@ -235,17 +298,31 @@ fn draw_ai_hub(ui: &mut Ui, mut a: Rect) {
     a.cut_top(6.0);
 
     if apps.is_empty() {
-        let foot = a.cut_bottom(30.0);
+        let foot = a.cut_bottom(28.0);
         ui.center(tr("No AI tools detected yet"), a, 12.0, 400, c.faint);
         ui.button(foot, None, tr("Configure AI Hub"), Kind::Normal, Act::Open(What::Settings(Page::Ai)));
         return;
     }
 
-    let row_h = 46.0;
-    let max_rows = ((a.h / (row_h + 6.0)).floor() as usize).clamp(1, 5);
-    for app in apps.iter().take(max_rows) {
-        let r = a.cut_top(row_h);
-        a.cut_top(6.0);
+    let total = apps.len() as f32 * (AI_ROW_H + AI_ROW_GAP) - AI_ROW_GAP;
+    if total > a.h + 1.0 {
+        ui.out.body = Some((a, total));
+    } else {
+        let now = utc(st);
+        for app in &apps {
+            let r = a.cut_top(AI_ROW_H);
+            a.cut_top(AI_ROW_GAP);
+            draw_ai_card(ui, r, app, now);
+        }
+    }
+}
+
+fn body_ai_hub(ui: &mut Ui, mut a: Rect) {
+    let apps = ui.st.merged_ai_apps();
+    let now = utc(ui.st);
+    for app in &apps {
+        let r = a.cut_top(AI_ROW_H);
+        a.cut_top(AI_ROW_GAP);
         draw_ai_card(ui, r, app, now);
     }
 }
@@ -256,7 +333,6 @@ fn draw_ai_card(ui: &mut Ui, r: Rect, app: &AiApp, now: i64) {
     let mut inner = r.inset(10.0, 6.0);
     let mut top = inner.cut_top(17.0);
 
-    // Status dot: amber if agent waits, green if running, accent if limits exist, faint otherwise.
     let dot = if app.waiting_agents > 0 {
         c.warn
     } else if app.running {
@@ -269,7 +345,6 @@ fn draw_ai_card(ui: &mut Ui, r: Rect, app: &AiApp, now: i64) {
     ui.p.circle(top.x + 4.0, top.cy(), 3.2, dot);
     top.cut_left(12.0);
 
-    // Right-side summary badge (limit % or model count or running state).
     let badge = if let Some(p) = &app.plan {
         if let Some(w) = p.windows.first() {
             let cur = w.current(now);
@@ -290,15 +365,14 @@ fn draw_ai_card(ui: &mut Ui, r: Rect, app: &AiApp, now: i64) {
     ui.right(&badge, top.cut_right(bw), 11.0, 600, if app.waiting_agents > 0 { c.warn } else { c.accent });
     ui.text(&app.name, top, 12.5, 600, c.text);
 
-    // Bottom line: either limit progress bar or model/features preview.
     if let Some(w) = app.plan.as_ref().and_then(|p| p.windows.first()) {
         let cur = w.current(now);
         let v = (cur.used / 100.0).clamp(0.0, 1.0);
         let shown = st.cfg.ai.shown(v);
         let sub_r = rect(inner.x, inner.y + 4.0, inner.w, 5.0);
         ui.p.fill(sub_r, 2.5, load_track(&c, v));
-        if shown > 0.0 {
-            ui.p.fill(rect(sub_r.x, sub_r.y, (sub_r.w * shown.min(1.0)).max(5.0), 5.0), 2.5, load_color(&c, v));
+        if shown > 0.001 {
+            ui.p.fill(rect(sub_r.x, sub_r.y, (sub_r.w * shown.min(1.0)).max(4.0), 5.0), 2.5, load_color(&c, v));
         }
     } else {
         let sub = if !app.status.is_empty() {
@@ -312,7 +386,7 @@ fn draw_ai_card(ui: &mut Ui, r: Rect, app: &AiApp, now: i64) {
     }
 
     if !app.exe.is_empty() || app.plan.is_some() {
-        let act = if !app.exe.is_empty() { Act::LaunchAi(app.id.clone()) } else { Act::Open(What::Widget(smooth_core::config::Island::Ai)) };
+        let act = if !app.exe.is_empty() { Act::LaunchAi(app.id.clone()) } else { Act::Open(What::Widget(Island::Ai)) };
         ui.spot(r, &app.name, 11.0, act);
     }
 }
@@ -320,7 +394,7 @@ fn draw_ai_card(ui: &mut Ui, r: Rect, app: &AiApp, now: i64) {
 fn draw_weather(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
     let Some(w) = &st.weather else {
-        let foot = a.cut_bottom(30.0);
+        let foot = a.cut_bottom(28.0);
         let msg = if !st.cfg.online.enabled {
             tr("Online mode is off")
         } else if st.cfg.weather.town.is_none() {
@@ -333,21 +407,32 @@ fn draw_weather(ui: &mut Ui, mut a: Rect) {
         return;
     };
     let town = st.cfg.weather.town.as_ref().map_or("", |t| t.name.as_str());
-    let mut top = a.cut_top(48.0);
-    ui.p.text(sky_glyph(w.sky, w.day), top.cut_left(44.0), Ui::style(30.0, 400, c.text, Align::Left));
-    ui.text(&degrees(st, w.temp), top.cut_left(74.0), 30.0, 600, c.text);
-    ui.right(town, rect(top.x, top.y + 4.0, top.w, 18.0), 13.0, 600, c.text);
-    ui.right(sky_name(w.sky), rect(top.x, top.y + 24.0, top.w, 16.0), 11.5, 400, c.dim);
-    ui.spot(rect(a.x, a.y - 48.0, a.w, 48.0), tr("Weather"), 10.0, Act::Open(What::Weather));
-
-    if a.h >= 22.0 {
-        let facts = format!("{} {}  ·  {} {:.0}%  ·  {:.0} {}", tr("Feels like"), degrees(st, w.feels), tr("Humidity"), w.humidity.round(), w.wind, tr("km/h"));
-        ui.text(&facts, a.cut_top(18.0), 11.0, 400, c.dim);
+    let forecast = if a.h >= 104.0 && !w.days.is_empty() { Some(a.cut_bottom(42.0)) } else { None };
+    if forecast.is_some() {
+        a.cut_bottom(4.0);
     }
 
-    if a.h >= 44.0 && !w.days.is_empty() {
-        a.cut_top(6.0);
-        let row = a.cut_bottom(42.0);
+    let mut top = a.cut_top(46.0);
+    let top_full = top;
+    let ref_r = top.cut_right(22.0).center(20.0, 20.0);
+    ui.p.text(sky_glyph(w.sky, w.day), top.cut_left(40.0), Ui::style(28.0, 400, c.text, Align::Left));
+    ui.text(&degrees(st, w.temp), top.cut_left(68.0), 28.0, 600, c.text);
+    ui.right(town, rect(top.x, top.y + 4.0, top.w, 18.0), 12.5, 600, c.text);
+    ui.right(sky_name(w.sky), rect(top.x, top.y + 23.0, top.w, 16.0), 11.0, 400, c.dim);
+    ui.spot(rect(top_full.x, top_full.y, (top_full.w - 24.0).max(40.0), top_full.h), tr("Weather"), 10.0, Act::Open(What::Weather));
+    ui.icon_button(ref_r, g::REFRESH, tr("Refresh"), Act::WidgetRefresh(WidgetKind::Weather.default_id().into()));
+
+    if a.h >= 16.0 {
+        let mut facts = format!("{} {}  ·  {} {:.0}%  ·  {:.0} {}", tr("Feels like"), degrees(st, w.feels), tr("Humidity"), w.humidity.round(), w.wind, tr("km/h"));
+        if a.w >= 310.0 {
+            if let Some([eu, _]) = w.air {
+                facts.push_str(&format!("  ·  AQI {:.0}", eu.round()));
+            }
+        }
+        ui.text(&facts, a.cut_top(17.0), 11.0, 400, c.dim);
+    }
+
+    if let Some(row) = forecast {
         let cols = w.days.len().min(4);
         for (d, r) in w.days.iter().take(cols).zip(row.columns(cols, 5.0)) {
             ui.plate(r, 9.0, c.card);
@@ -362,51 +447,71 @@ fn draw_weather(ui: &mut Ui, mut a: Rect) {
 fn draw_media(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
     let Some(t) = st.music() else {
-        ui.center(tr("Nothing is playing"), a, 12.5, 400, c.faint);
+        ui.empty(a, g::HEADPHONES, tr("Nothing is playing"), tr("Start music to control playback here"));
         return;
     };
-    let mut top = a.cut_top(48.0);
-    let art = top.cut_left(46.0).center(44.0, 44.0);
-    if let Some(cover) = &st.cover {
-        ui.p.image(&cover.1, art, 9.0, 1.0);
-    } else {
-        ui.plate(art, 9.0, c.card);
-        ui.p.icon(g::HEADPHONES, art, 18.0, c.dim);
-    }
-    top.cut_left(10.0);
-    ui.text(&t.title, rect(top.x, top.y + 4.0, top.w, 20.0), 13.5, 600, c.text);
-    ui.text(&t.artist, rect(top.x, top.y + 25.0, top.w, 16.0), 11.5, 400, c.dim);
 
-    // Optional synced lyrics line.
-    if a.h >= 54.0 {
+    // Reserve transport buttons and progress bar first so they always fit even in Compact mode.
+    let row = a.cut_bottom(30.0);
+    a.cut_bottom(4.0);
+    let bar = if t.duration > 1.0 && a.h >= 44.0 {
+        let b = a.cut_bottom(8.0);
+        a.cut_bottom(2.0);
+        Some(b)
+    } else {
+        None
+    };
+
+    let mut top = a.cut_top(44.0_f32.min(a.h));
+    let art_sz = top.h.min(42.0);
+    let art = top.cut_left(art_sz + 2.0).center(art_sz, art_sz);
+    if let Some(cover) = &st.cover {
+        ui.p.image(&cover.1, art, 8.0, 1.0);
+    } else {
+        ui.plate(art, 8.0, c.card);
+        ui.p.icon(g::HEADPHONES, art, 17.0, c.dim);
+    }
+    top.cut_left(9.0);
+    ui.text(&t.title, rect(top.x, top.y + 2.0, top.w, 20.0), 13.0, 600, c.text);
+    ui.text(&t.artist, rect(top.x, top.y + 22.0, top.w, 16.0), 11.5, 400, c.dim);
+
+    if a.h >= 20.0 {
         if let Some(line) = st.line().and_then(|i| st.lyrics.as_ref()?.get(i)).filter(|l| !l.text.is_empty()) {
-            a.cut_top(4.0);
+            a.cut_top(2.0);
             ui.text(&line.text, a.cut_top(18.0), 11.5, 400, c.accent);
         }
     }
 
-    // Progress bar.
-    if t.duration > 1.0 && a.h >= 38.0 {
-        a.cut_top(4.0);
+    if let Some(bar) = bar {
         let prog = (t.now() / t.duration).clamp(0.0, 1.0) as f32;
-        let bar = a.cut_top(6.0);
-        ui.p.fill(rect(bar.x, bar.y + 1.0, bar.w, 4.0), 2.0, c.track);
-        ui.p.fill(rect(bar.x, bar.y + 1.0, (bar.w * prog).max(4.0), 4.0), 2.0, c.accent);
+        ui.p.fill(rect(bar.x, bar.y + 2.0, bar.w, 4.0), 2.0, c.track);
+        if prog > 0.001 {
+            let fill = ui.fixed(rect(bar.x, bar.y + 2.0, (bar.w * prog).max(4.0), 4.0), bar);
+            ui.p.fill(fill, 2.0, c.accent);
+        }
     }
 
-    // Transport buttons.
-    if a.h >= 32.0 {
-        let row = a.cut_bottom(32.0).center(132.0, 30.0);
-        let cols = row.columns(3, 8.0);
-        ui.icon_button(cols[0], g::PREV, tr("Previous"), Act::Media(Cmd::Prev));
-        ui.button(cols[1], Some(if t.playing { g::PAUSE } else { g::PLAY }), "", Kind::Primary, Act::Media(Cmd::Toggle));
-        ui.icon_button(cols[2], g::NEXT, tr("Next"), Act::Media(Cmd::Next));
+    // Keep transport controls strictly left-to-right even in RTL locales (matching Player/Home).
+    let m = row.center(132.0, 30.0);
+    let [p, k, n] = [0.0, 48.0, 96.0].map(|x| ui.fixed(rect(m.x + x, m.y, 36.0, 30.0), m));
+    if t.can_prev {
+        ui.icon_button(p, g::PREV, tr("Previous"), Act::Media(Cmd::Prev));
+    } else {
+        ui.p.icon(g::PREV, p, 14.0, c.faint);
+    }
+    ui.button(k, Some(if t.playing { g::PAUSE } else { g::PLAY }), "", Kind::Primary, Act::Media(Cmd::Toggle));
+    if t.can_next {
+        ui.icon_button(n, g::NEXT, tr("Next"), Act::Media(Cmd::Next));
+    } else {
+        ui.p.icon(g::NEXT, n, 14.0, c.faint);
     }
 }
 
+const TODO_ROW_H: f32 = 26.0;
+const TODO_ROW_GAP: f32 = 2.0;
+
 fn draw_tasks(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
-    // Top focus / timer quick strip.
     let timer_row = a.cut_top(30.0);
     ui.plate(timer_row, 10.0, c.card);
     let mut inner = timer_row.inset(8.0, 0.0);
@@ -433,10 +538,19 @@ fn draw_tasks(ui: &mut Ui, mut a: Rect) {
         return;
     }
 
-    let max = ((a.h / 28.0).floor() as usize).clamp(1, 7);
-    for (i, todo) in st.todos.iter().enumerate().take(max) {
-        let mut r = a.cut_top(26.0);
-        a.cut_top(2.0);
+    let total = st.todos.len() as f32 * (TODO_ROW_H + TODO_ROW_GAP) - TODO_ROW_GAP;
+    if total > a.h + 1.0 {
+        ui.out.body = Some((a, total));
+    } else {
+        body_tasks(ui, a);
+    }
+}
+
+fn body_tasks(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    for (i, todo) in st.todos.iter().enumerate() {
+        let mut r = a.cut_top(TODO_ROW_H);
+        a.cut_top(TODO_ROW_GAP);
         ui.spot(r, &todo.text, 8.0, Act::TodoDone(i)).role = Role::Toggle(todo.done);
         let box_r = r.cut_left(22.0).center(15.0, 15.0);
         if todo.done {
@@ -450,24 +564,43 @@ fn draw_tasks(ui: &mut Ui, mut a: Rect) {
     }
 }
 
-fn draw_apps(ui: &mut Ui, mut a: Rect, w: &DesktopWidget) {
-    let (st, c) = (ui.st, ui.c);
-    let ids: Vec<String> = if !w.apps.is_empty() { w.apps.clone() } else { st.pins().iter().take(12).cloned().collect() };
+fn app_ids(st: &State, w: &DesktopWidget) -> Vec<String> {
+    if !w.apps.is_empty() {
+        w.apps.clone()
+    } else {
+        st.pins().to_vec()
+    }
+}
+
+fn draw_apps(ui: &mut Ui, a: Rect, w: &DesktopWidget) {
+    let ids = app_ids(ui.st, w);
     if ids.is_empty() {
-        ui.center(tr("Pin apps to the bar to launch them here"), a, 12.0, 400, c.faint);
+        ui.center(tr("Pin apps to the bar to launch them here"), a, 12.0, 400, ui.c.faint);
         return;
     }
     let cols = ((a.w / 62.0).floor() as usize).clamp(3, 6);
-    let rows = ((a.h / 58.0).floor() as usize).clamp(1, 4);
-    for row in ids.iter().take(cols * rows).collect::<Vec<_>>().chunks(cols) {
+    let rows = ids.len().div_ceil(cols);
+    let total = rows as f32 * 58.0 - 4.0;
+    if total > a.h + 1.0 {
+        ui.out.body = Some((a, total));
+    } else {
+        body_apps(ui, a, w);
+    }
+}
+
+fn body_apps(ui: &mut Ui, mut a: Rect, w: &DesktopWidget) {
+    let (st, c) = (ui.st, ui.c);
+    let ids = app_ids(st, w);
+    let cols = ((a.w / 62.0).floor() as usize).clamp(3, 6);
+    for row in ids.chunks(cols) {
         let line = a.cut_top(54.0);
         a.cut_top(4.0);
         for (id, cell) in row.iter().zip(line.columns(cols, 4.0)) {
             let name = st.app_name(id);
-            let running = st.tasks.iter().any(|t| t.id == **id && !t.windows.is_empty());
-            ui.spot(cell, &name, 10.0, Act::App((*id).clone()));
+            let running = st.tasks.iter().any(|t| t.id == *id && !t.windows.is_empty());
+            ui.spot(cell, &name, 10.0, Act::App(id.clone()));
             let icon = rect(cell.cx() - 15.0, cell.y + 4.0, 30.0, 30.0);
-            ui.picture(&IconRef::App((*id).clone()), icon);
+            ui.picture(&IconRef::App(id.clone()), icon);
             ui.center(&name, rect(cell.x + 2.0, cell.bottom() - 16.0, cell.w - 4.0, 14.0), 10.0, 400, c.dim);
             if running {
                 ui.p.fill(rect(cell.cx() - 5.0, cell.bottom() - 2.0, 10.0, 2.0), 1.0, c.accent);
@@ -476,16 +609,26 @@ fn draw_apps(ui: &mut Ui, mut a: Rect, w: &DesktopWidget) {
     }
 }
 
+fn online_total_height(st: &State) -> f32 {
+    let mut h = 0.0;
+    if !st.online.quotes.is_empty() {
+        h += 40.0;
+    }
+    h += st.online.pings.len().min(6) as f32 * 23.0;
+    h += st.online.metrics.len().min(6) as f32 * 23.0;
+    h += st.online.headlines.len().min(8) as f32 * 23.0;
+    h
+}
+
 fn draw_online(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
     if !st.cfg.online.enabled {
-        let foot = a.cut_bottom(30.0);
+        let foot = a.cut_bottom(28.0);
         ui.center(tr("Online mode is paused"), a, 12.0, 400, c.faint);
         ui.button(foot, None, tr("Enable online mode"), Kind::Primary, Act::Set(std::rc::Rc::new(|cfg| cfg.online.enabled = true)));
         return;
     }
 
-    // Header status bar: GitHub streak or refresh button.
     let mut bar = a.cut_top(22.0);
     ui.icon_button(bar.cut_right(22.0).center(20.0, 20.0), g::REFRESH, tr("Refresh online feeds"), Act::RefreshOnline);
     if !st.github.is_empty() {
@@ -501,8 +644,24 @@ fn draw_online(ui: &mut Ui, mut a: Rect) {
     }
     a.cut_top(4.0);
 
-    // Crypto / market quotes strip.
-    if !st.online.quotes.is_empty() && a.h >= 38.0 {
+    let total = online_total_height(st);
+    if total == 0.0 && st.github.is_empty() {
+        let foot = a.cut_bottom(28.0);
+        let msg = if st.cfg.online.feeds { tr("Loading live feeds…") } else { tr("No live feeds configured") };
+        ui.center(msg, a, 12.0, 400, c.faint);
+        ui.button(foot, None, tr("Online settings"), Kind::Normal, Act::Open(What::Settings(Page::Feeds)));
+        return;
+    }
+    if total > a.h + 1.0 {
+        ui.out.body = Some((a, total));
+    } else {
+        body_online(ui, a);
+    }
+}
+
+fn body_online(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    if !st.online.quotes.is_empty() {
         let row = a.cut_top(34.0);
         a.cut_top(6.0);
         let n = st.online.quotes.len().min(3);
@@ -515,11 +674,7 @@ fn draw_online(ui: &mut Ui, mut a: Rect) {
         }
     }
 
-    // Service uptime pings strip.
-    for ping in st.online.pings.iter().take(2) {
-        if a.h < 22.0 {
-            break;
-        }
+    for ping in st.online.pings.iter().take(6) {
         let mut r = a.cut_top(20.0);
         a.cut_top(3.0);
         ui.p.circle(r.x + 4.0, r.cy(), 3.2, if ping.ok { c.good } else { c.bad });
@@ -530,11 +685,7 @@ fn draw_online(ui: &mut Ui, mut a: Rect) {
         ui.text(&ping.name, r, 11.5, 400, c.text);
     }
 
-    // Custom JSON metrics.
-    for m in st.online.metrics.iter().take(2) {
-        if a.h < 22.0 {
-            break;
-        }
+    for m in st.online.metrics.iter().take(6) {
         let mut r = a.cut_top(20.0);
         a.cut_top(3.0);
         let val = if m.unit.is_empty() { m.value.clone() } else { format!("{} {}", m.value, m.unit) };
@@ -543,11 +694,7 @@ fn draw_online(ui: &mut Ui, mut a: Rect) {
         ui.text(&m.name, r, 11.5, 400, c.text);
     }
 
-    // Clickable RSS headlines.
-    for h in st.online.headlines.iter().take(4) {
-        if a.h < 22.0 {
-            break;
-        }
+    for h in st.online.headlines.iter().take(8) {
         let r = a.cut_top(20.0);
         a.cut_top(3.0);
         if !h.link.is_empty() {
@@ -563,12 +710,16 @@ fn draw_notes(ui: &mut Ui, mut a: Rect, w: &DesktopWidget) {
     a.cut_bottom(4.0);
     if w.note.trim().is_empty() {
         ui.center(tr("Write a note in Settings → Desktop Widgets"), a, 12.0, 400, c.faint);
+        ui.button(foot, Some(g::EDIT), tr("Edit"), Kind::Quiet, Act::Open(What::Settings(Page::Widgets)));
     } else {
-        ui.para(&w.note, a, 12.5, c.text);
-    }
-    let cols = foot.columns(2, 6.0);
-    ui.button(cols[0], Some(g::EDIT), tr("Edit"), Kind::Quiet, Act::Open(What::Settings(Page::Widgets)));
-    if !w.note.trim().is_empty() {
+        let h = ui.p.shared().measure(&w.note, 12.5, 400, Some(a.w)).1;
+        if h > a.h + 1.0 {
+            ui.out.body = Some((a, h + 4.0));
+        } else {
+            ui.para(&w.note, a, 12.5, c.text);
+        }
+        let cols = foot.columns(2, 6.0);
+        ui.button(cols[0], Some(g::EDIT), tr("Edit"), Kind::Quiet, Act::Open(What::Settings(Page::Widgets)));
         ui.button(cols[1], Some(g::COPY), tr("Copy"), Kind::Quiet, Act::Copy(w.note.clone()));
     }
 }

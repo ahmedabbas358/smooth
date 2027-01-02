@@ -92,7 +92,7 @@ pub fn title(st: &State, w: &What) -> String {
     }
 }
 
-pub fn topics(w: &What) -> u32 {
+pub fn topics(st: &State, w: &What) -> u32 {
     use smooth_core::config::Island as I;
     use topic::*;
     match w {
@@ -131,7 +131,7 @@ pub fn topics(w: &What) -> u32 {
         What::Menu(_) => VIEW,
         What::Tip(_) => 0,
         What::Note => NOTES | ICONS,
-        What::DeskWidget(id) => desk_widgets::topics_for(id),
+        What::DeskWidget(id) => desk_widgets::topics_for(st, id),
         What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS | UPDATE | PLAYERS | LIMITS | ONLINE | STATS,
     }
 }
@@ -300,6 +300,7 @@ pub fn body(ui: &mut Ui, w: &What) {
         What::Update => update::body(ui),
         What::Menu(m) => menu::body(ui, m),
         What::Widget(_) | What::Weather | What::Windows(_) => widgets::body(ui, w),
+        What::DeskWidget(id) => desk_widgets::body(ui, id),
         _ => {}
     }
 }
