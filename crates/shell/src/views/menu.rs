@@ -104,6 +104,23 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
         }
         Menu::One(id, window) => {
             let mut v = items(st, ctx, &Menu::App(id.clone()));
+            let sp = st.cfg.spatial;
+            if sp.enabled && sp.window_menu_tools && (sp.window_pin || sp.snap_zones || sp.window_opacity) {
+                v.push(None);
+                if sp.window_pin {
+                    let pinned = smooth_platform::wins::is_topmost(*window);
+                    v.push(i(if pinned { g::UNPIN } else { g::PIN }, if pinned { tr("Unpin window") } else { tr("Pin on top") }, Act::WinPinTop(*window)));
+                }
+                if sp.snap_zones {
+                    v.push(i(g::RESIZE, tr("Center focus"), Act::WinSnap(*window, smooth_core::spatial::SnapZone::CenterFocus)));
+                }
+                if sp.window_opacity {
+                    let op = smooth_platform::wins::window_opacity(*window);
+                    let target = sp.default_opacity;
+                    let lbl = if op < 95 { tr("Restore opacity").to_string() } else { format!("{} ({target}%)", tr("Glass opacity")) };
+                    v.push(i(if op < 95 { g::CHECK } else { g::BRUSH }, &lbl, Act::WinOpacity(*window, if op < 95 { 100 } else { target })));
+                }
+            }
             if st.windows_on(id, ctx.monitor).len() > 1 {
                 v.push(i(g::CLOSE, tr("Close window"), Act::CloseWindow(*window)));
             }
@@ -176,12 +193,14 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
                 v.extend([i(g::WIFI[4], tr("Quick settings"), Act::Open(What::Quick(Quick::Main))), None]);
             }
             v.extend([
+                i(g::BOLT, tr("Desktop Control Deck"), Act::Open(What::CommandDeck)),
                 i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
                 i(g::ISLANDS, tr("Desktop widgets"), Act::Open(What::Settings(Page::Widgets))),
                 i(g::ISLANDS, tr("What is on the bar"), Act::Open(What::Settings(Page::Islands))),
                 i(g::SHIELD, tr("Performance & privacy"), Act::Open(What::Settings(Page::Privacy))),
                 i(if st.cfg.online.enabled { g::CHECK } else { g::GLOBE }, tr("Online mode"), Act::Set(std::rc::Rc::new(|c| c.online.enabled ^= true))),
                 None,
+                i(g::BOLT, tr("System boost"), Act::SystemBoost),
                 i(g::MEMORY, tr("Trim memory"), Act::TrimMemory),
                 i(if smooth_platform::power::is_awake() { g::CHECK } else { g::SUN }, tr("Keep awake"), Act::KeepAwake),
                 i(g::SPEED, tr("Task Manager"), Act::Url(smooth_platform::util::system("taskmgr.exe"))),

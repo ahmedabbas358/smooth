@@ -281,6 +281,7 @@ pub enum Tile {
     Project,
     Accessibility,
     Widgets,
+    CommandDeck,
     Online,
     KeepAwake,
     TrimRam,
@@ -310,6 +311,7 @@ impl Tile {
         Tile::Project,
         Tile::Accessibility,
         Tile::Widgets,
+        Tile::CommandDeck,
         Tile::Online,
         Tile::KeepAwake,
         Tile::TrimRam,
@@ -346,6 +348,7 @@ pub struct Config {
     pub ai: Ai,
     pub online: OnlineCfg,
     pub widgets: crate::widgets::WidgetsCfg,
+    pub spatial: crate::spatial::SpatialCfg,
     pub privacy: Privacy,
     pub tools: Tools,
 }
@@ -1289,7 +1292,7 @@ impl Default for QuickCfg {
     fn default() -> Self {
         use Tile::*;
         Self {
-            tiles: vec![Network, Bluetooth, Sound, Power, Quiet, Focus, Theme, Screenshot, ColourPicker, NightLight, Cast, Accessibility, Widgets, Online, KeepAwake, TrimRam],
+            tiles: vec![Network, Bluetooth, Sound, Power, Quiet, Focus, Theme, Screenshot, ColourPicker, NightLight, Cast, Accessibility, Widgets, CommandDeck, Online, KeepAwake, TrimRam],
             percent: false,
             all_screens: false,
             chime: false,
@@ -1493,6 +1496,7 @@ impl Config {
             ai: section(&t, "ai"),
             online: section(&t, "online"),
             widgets: section(&t, "widgets"),
+            spatial: section(&t, "spatial"),
             privacy: section(&t, "privacy"),
             tools: section(&t, "tools"),
         };
@@ -1558,6 +1562,7 @@ impl Config {
         self.privacy.trim_interval_secs = self.privacy.trim_interval_secs.clamp(15, 600);
         self.online.repair();
         self.widgets.repair();
+        self.spatial.repair();
     }
     /// The settings after somebody else changed the file. `None` while it is not whole: an editor may be halfway through, and a slip
     /// must not throw away what is in use.

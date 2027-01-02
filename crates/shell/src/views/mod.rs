@@ -1,6 +1,7 @@
 //! What each piece of glass shows. Views only read the state; clicking returns an `Act`.
 pub mod bar;
 pub mod clips;
+pub mod command_deck;
 pub mod desk_widgets;
 pub mod home;
 pub mod marks;
@@ -88,6 +89,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Tip(t) => t.clone(),
         What::Note => tr("Notifications").into(),
         What::DeskWidget(id) => st.cfg.widgets.widget(id).map_or_else(|| tr("Desktop widget").into(), |w| desk_widgets::label_of(w.kind).into()),
+        What::CommandDeck => tr("Desktop Control Deck").into(),
         What::Island(i) | What::Widget(i) => settings::island_name(*i).into(),
     }
 }
@@ -132,6 +134,7 @@ pub fn topics(st: &State, w: &What) -> u32 {
         What::Tip(_) => 0,
         What::Note => NOTES | ICONS,
         What::DeskWidget(id) => desk_widgets::topics_for(st, id),
+        What::CommandDeck => VIEW | APPS | ICONS | STATS | POWER,
         What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS | UPDATE | PLAYERS | LIMITS | ONLINE | STATS,
     }
 }
@@ -226,6 +229,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Menu(m) => menu::size(st, sh, ctx, m),
         What::Note => note::size(st, sh),
         What::DeskWidget(id) => desk_widgets::size(st, id),
+        What::CommandDeck => command_deck::size(st, ctx),
         What::Tip(t) => (sh.measure(t, 12.5, 400, None).0.min(640.0).ceil() + 22.0 + if swatch(t).is_some() { 22.0 } else { 0.0 }, 30.0),
         What::Settings(_) => (settings::W.min(ctx.w - 24.0), settings::H.min(ctx.h - 90.0)),
         What::Welcome(_) => welcome::SIZE,
@@ -273,6 +277,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Menu(m) => menu::draw(ui, m),
         What::Note => note::draw(ui),
         What::DeskWidget(id) => desk_widgets::draw(ui, id),
+        What::CommandDeck => command_deck::draw(ui),
         What::Tip(t) => {
             let mut a = ui.p.area();
             if let Some(c) = swatch(t) {

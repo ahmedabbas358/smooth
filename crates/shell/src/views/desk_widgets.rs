@@ -28,6 +28,7 @@ pub fn icon_of(kind: WidgetKind) -> char {
         WidgetKind::Apps => g::APPS,
         WidgetKind::Online => g::GLOBE,
         WidgetKind::Notes => g::EDIT,
+        WidgetKind::ControlDeck => g::BOLT,
     }
 }
 
@@ -61,6 +62,7 @@ pub fn topics_for(st: &State, id: &str) -> u32 {
         WidgetKind::Apps => APPS | ICONS | VIEW,
         WidgetKind::Online => ONLINE | GITHUB | NET | CLOCK | VIEW,
         WidgetKind::Notes => VIEW | EDIT,
+        WidgetKind::ControlDeck => VIEW | APPS | POWER,
     }
 }
 
@@ -119,6 +121,7 @@ pub fn draw(ui: &mut Ui, id: &str) {
         WidgetKind::Apps => draw_apps(ui, a, &w),
         WidgetKind::Online => draw_online(ui, a),
         WidgetKind::Notes => draw_notes(ui, a, &w),
+        WidgetKind::ControlDeck => draw_control_deck(ui, a),
     }
 
     // Subtle trailing resize corner dots when unlocked (mirrored automatically in RTL by Painter).
@@ -722,4 +725,71 @@ fn draw_notes(ui: &mut Ui, mut a: Rect, w: &DesktopWidget) {
         ui.button(cols[0], Some(g::EDIT), tr("Edit"), Kind::Quiet, Act::Open(What::Settings(Page::Widgets)));
         ui.button(cols[1], Some(g::COPY), tr("Copy"), Kind::Quiet, Act::Copy(w.note.clone()));
     }
+}
+
+fn draw_control_deck(ui: &mut Ui, mut a: Rect) {
+    use smooth_core::spatial::{TileLayout, WorkspaceScene};
+    let st = ui.st;
+    let sp = st.cfg.spatial;
+    let foot = a.cut_bottom(28.0);
+    a.cut_bottom(6.0);
+
+    if !sp.enabled {
+        ui.center(tr("Control Deck 2050 is paused"), a, 12.0, 600, ui.c.dim);
+        ui.button(foot, Some(g::BOLT), tr("Enable all"), Kind::Primary, Act::SpatialSetAll(true));
+        return;
+    }
+
+    if sp.desktop_icons || sp.zen_mode {
+        let icons_on = st.desktop_icons;
+        let row1 = a.cut_top(30.0);
+        let mut items1: Vec<(char, &'static str, Kind, Act)> = Vec::with_capacity(2);
+        if sp.desktop_icons {
+            items1.push((
+                if icons_on { g::HIDE } else { g::ISLANDS },
+                if icons_on { tr("Hide desktop icons") } else { tr("Show desktop icons") },
+                if !icons_on { Kind::Primary } else { Kind::Normal },
+                Act::ToggleDesktopIcons,
+            ));
+        }
+        if sp.zen_mode {
+            items1.push((g::MOON, tr("Zen focus"), if st.zen_mode { Kind::Primary } else { Kind::Normal }, Act::ToggleZenMode));
+        }
+        let cols = row1.columns(items1.len(), 6.0);
+        for ((glyph, lbl, kind, act), col) in items1.into_iter().zip(cols) {
+            ui.button(col, Some(glyph), lbl, kind, act);
+        }
+    }
+
+    if sp.tiling && a.h >= 34.0 {
+        a.cut_top(6.0);
+        let row2 = a.cut_top(30.0);
+        let c2 = row2.columns(2, 6.0);
+        ui.button(c2[0], Some(g::ARRANGE), tr("Master & Stack"), Kind::Quiet, Act::TileWindows(TileLayout::MasterStack));
+        ui.button(c2[1], Some(g::ARRANGE), tr("Smart Grid"), Kind::Quiet, Act::TileWindows(TileLayout::Grid));
+    }
+
+    if a.h >= 34.0 {
+        a.cut_top(6.0);
+        let row3 = a.cut_top(30.0);
+        if sp.display_sleep {
+            let c3 = row3.columns(2, 6.0);
+            ui.button(c3[0], Some(g::POWER), tr("Turn off display"), Kind::Quiet, Act::TurnOffDisplay);
+            ui.button(c3[1], Some(g::BOLT), tr("System boost"), Kind::Quiet, Act::SystemBoost);
+        } else {
+            ui.button(row3, Some(g::BOLT), tr("System boost"), Kind::Quiet, Act::SystemBoost);
+        }
+    }
+
+    if sp.scenes && a.h >= 34.0 {
+        a.cut_top(6.0);
+        let row4 = a.cut_top(26.0);
+        let scenes = [WorkspaceScene::Coding, WorkspaceScene::Focus, WorkspaceScene::Balanced];
+        for (sc, col) in scenes.into_iter().zip(row4.columns(scenes.len(), 5.0)) {
+            let on = st.active_scene == Some(sc);
+            ui.button(col, None, tr(sc.label()), if on { Kind::Primary } else { Kind::Quiet }, Act::ApplyScene(sc));
+        }
+    }
+
+    ui.button(foot, Some(g::BOLT), tr("Desktop Control Deck"), Kind::Primary, Act::Open(What::CommandDeck));
 }

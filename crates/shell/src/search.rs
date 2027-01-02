@@ -174,9 +174,22 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
             v.push(app_hit(st, a, s + known + habit(&a.id)));
         }
     }
-    let commands: [(&'static str, char, Act); 29] = [
+    let commands: [(&'static str, char, Act); 42] = [
         ("Settings", g::SETTINGS, Act::Open(What::Settings(Page::General))),
+        ("Desktop Control Deck", g::BOLT, Act::Open(What::CommandDeck)),
+        ("Control Deck 2050", g::SETTINGS, Act::Open(What::Settings(Page::Spatial))),
+        ("System boost", g::BOLT, Act::SystemBoost),
+        ("Reset all windows", g::RESTART, Act::ResetAllWindows),
+        ("Safe restore all", g::SHIELD, Act::SpatialSafeRestore),
         ("Desktop widgets", g::ISLANDS, Act::Open(What::Settings(Page::Widgets))),
+        ("Master & Stack", g::ARRANGE, Act::TileWindows(smooth_core::spatial::TileLayout::MasterStack)),
+        ("Smart Grid", g::ARRANGE, Act::TileWindows(smooth_core::spatial::TileLayout::Grid)),
+        ("Focus Stage", g::RESIZE, Act::TileWindows(smooth_core::spatial::TileLayout::FocusStage)),
+        ("Undo layout", g::BACK, Act::UndoLayout),
+        ("Toggle desktop icons", g::HIDE, Act::ToggleDesktopIcons),
+        ("Zen focus", g::MOON, Act::ToggleZenMode),
+        ("Turn off display", g::POWER, Act::TurnOffDisplay),
+        ("Auto-arrange widgets", g::ARRANGE, Act::WidgetArrange),
         ("AI Hub", g::BOLT, Act::Open(What::Settings(Page::Ai))),
         ("Online mode", g::GLOBE, Act::Set(std::rc::Rc::new(|c| c.online.enabled ^= true))),
         ("Refresh AI tools", g::REFRESH, Act::RefreshAiApps),

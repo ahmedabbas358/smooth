@@ -24,11 +24,23 @@ pub enum WidgetKind {
     Online,
     /// Persistent desktop sticky note / scratchpad.
     Notes,
+    /// Futuristic desktop control deck: window tiling, desktop icons, scenes, and system actions.
+    ControlDeck,
 }
 
 impl WidgetKind {
-    pub const ALL: [WidgetKind; 9] =
-        [WidgetKind::Clock, WidgetKind::System, WidgetKind::AiHub, WidgetKind::Weather, WidgetKind::Media, WidgetKind::Tasks, WidgetKind::Apps, WidgetKind::Online, WidgetKind::Notes];
+    pub const ALL: [WidgetKind; 10] = [
+        WidgetKind::Clock,
+        WidgetKind::System,
+        WidgetKind::AiHub,
+        WidgetKind::Weather,
+        WidgetKind::Media,
+        WidgetKind::Tasks,
+        WidgetKind::Apps,
+        WidgetKind::Online,
+        WidgetKind::Notes,
+        WidgetKind::ControlDeck,
+    ];
 
     pub const fn default_id(self) -> &'static str {
         match self {
@@ -41,6 +53,7 @@ impl WidgetKind {
             WidgetKind::Apps => "apps",
             WidgetKind::Online => "online",
             WidgetKind::Notes => "notes",
+            WidgetKind::ControlDeck => "control_deck",
         }
     }
 
@@ -55,6 +68,7 @@ impl WidgetKind {
             WidgetKind::Apps => "Quick Apps",
             WidgetKind::Online => "Online Hub",
             WidgetKind::Notes => "Quick Notes",
+            WidgetKind::ControlDeck => "Desktop Control",
         }
     }
 
@@ -105,6 +119,11 @@ impl WidgetKind {
             (WidgetKind::Notes, WidgetSize::Medium) => (296.0, 196.0),
             (WidgetKind::Notes, WidgetSize::Wide) => (372.0, 214.0),
             (WidgetKind::Notes, WidgetSize::Large) => (372.0, 280.0),
+
+            (WidgetKind::ControlDeck, WidgetSize::Compact) => (264.0, 168.0),
+            (WidgetKind::ControlDeck, WidgetSize::Medium) => (304.0, 224.0),
+            (WidgetKind::ControlDeck, WidgetSize::Wide) => (388.0, 232.0),
+            (WidgetKind::ControlDeck, WidgetSize::Large) => (388.0, 296.0),
         }
     }
 
@@ -550,6 +569,7 @@ pub fn preset_items(preset: WidgetPreset) -> Vec<DesktopWidget> {
         DesktopWidget::new(WidgetKind::Media, false, 344.0, 20.0, WidgetSize::Medium),
         DesktopWidget::new(WidgetKind::Apps, false, 344.0, 196.0, WidgetSize::Medium),
         DesktopWidget::new(WidgetKind::Notes, false, 344.0, 392.0, WidgetSize::Medium),
+        DesktopWidget::new(WidgetKind::ControlDeck, false, left, 20.0, WidgetSize::Medium),
     ];
     let enable = |list: &mut [DesktopWidget], kinds: &[WidgetKind]| {
         for w in list.iter_mut() {

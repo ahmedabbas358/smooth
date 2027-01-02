@@ -26,6 +26,7 @@ fn page(p: Page) -> (char, &'static str) {
         Page::Bar => (g::BAR, tr("Bar")),
         Page::Islands => (g::ISLANDS, tr("Islands")),
         Page::Widgets => (g::ISLANDS, tr("Desktop widgets")),
+        Page::Spatial => (g::BOLT, tr("Control Deck 2050")),
         Page::Apps => (g::APPS, tr("Apps and windows")),
         Page::Home => (g::HOME, tr("Home panel")),
         Page::Quick => (g::SLIDERS, tr("Quick settings")),
@@ -425,6 +426,20 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "home.new_songs",
         ],
         Page::Widgets => &["widgets.enabled", "widgets.snap_grid", "widgets.grid_size", "widgets.lock_all", "widgets.opacity", "widgets.hide_in_fullscreen"],
+        Page::Spatial => &[
+            "spatial.enabled",
+            "spatial.window_pin",
+            "spatial.window_opacity",
+            "spatial.snap_zones",
+            "spatial.tiling",
+            "spatial.scenes",
+            "spatial.desktop_icons",
+            "spatial.zen_mode",
+            "spatial.display_sleep",
+            "spatial.window_menu_tools",
+            "spatial.gap",
+            "spatial.default_opacity",
+        ],
         Page::Apps => &[
             "bar.icon_size",
             "bar.magnify",
@@ -562,6 +577,7 @@ fn page_rows(l: &mut List, p: Page) {
         Page::Bar => bar(l),
         Page::Islands => islands(l),
         Page::Widgets => desktop_widgets(l),
+        Page::Spatial => spatial_page(l),
         Page::Apps => apps(l),
         Page::Home => home(l),
         Page::Quick => quick(l),
@@ -573,6 +589,41 @@ fn page_rows(l: &mut List, p: Page) {
         Page::Privacy => privacy(l),
         Page::About => about(l),
     }
+}
+
+fn spatial_page(l: &mut List) {
+    let sp = l.ui.st.cfg.spatial;
+    let active_count = sp.enabled_feature_count();
+
+    l.section(tr("Collective control"));
+    l.toggle(tr("Enable Control Deck 2050"), tr("Master switch for all futuristic desktop, window, and scene controls"), sp.enabled, |c| c.spatial.enabled ^= true);
+    let count_sub = format!("{active_count}/9 {}", tr("active"));
+    let all_choices = [(tr("Enable all").into(), sp.enabled && active_count == 9, Act::SpatialSetAll(true)), (tr("Disable all").into(), !sp.enabled || active_count == 0, Act::SpatialSetAll(false))];
+    l.choose(tr("All 2050 features"), &count_sub, &all_choices);
+    l.button(tr("Desktop Control Deck"), tr("Open the floating 2050 desktop command HUD"), tr("Open"), Act::Open(What::CommandDeck));
+    l.button(tr("System boost"), tr("Trim RAM, auto-arrange widgets, and refresh telemetry in one click"), tr("Boost"), Act::SystemBoost);
+    l.button(tr("Reset all windows"), tr("Restore 100% opacity, unpin topmost windows, and undo last layout"), tr("Reset"), Act::ResetAllWindows);
+    l.button(tr("Safe restore all"), tr("Restore desktop icons, Balanced widgets, and normal windows"), tr("Restore"), Act::SpatialSafeRestore);
+
+    l.section(tr("Spatial geometry"));
+    l.pick(tr("Window gap"), tr("Space between tiled and snapped windows"), picks!(sp.gap, spatial.gap; "0 px" => 0.0, "6 px" => 6.0, "8 px" => 8.0, "12 px" => 12.0, "16 px" => 16.0));
+    l.pick(
+        tr("Quick glass opacity"),
+        tr("Default opacity used by taskbar right-click window controls"),
+        picks!(sp.default_opacity, spatial.default_opacity; "60%" => 60, "70%" => 70, "80%" => 80, "88%" => 88),
+    );
+
+    l.section(tr("Individual controls"));
+    l.note(tr("Toggle any 2050 capability independently without affecting the rest."));
+    l.toggle(tr("Pin always on top"), tr("Keep any active window floating above all others"), sp.window_pin, |c| c.spatial.window_pin ^= true);
+    l.toggle(tr("Window glass opacity"), tr("Adjust per-window translucency (60% to 100%)"), sp.window_opacity, |c| c.spatial.window_opacity ^= true);
+    l.toggle(tr("Spatial snap zones"), tr("Snap the active window to halves, thirds, quarters, or cinema center"), sp.snap_zones, |c| c.spatial.snap_zones ^= true);
+    l.toggle(tr("Spatial window tiling"), tr("Auto-tile all visible windows into Split, Master, Grid, or Focus layouts"), sp.tiling, |c| c.spatial.tiling ^= true);
+    l.toggle(tr("Workspace scenes"), tr("One-click Deep Focus, Dev Command, Presentation, Cinema, and Balanced modes"), sp.scenes, |c| c.spatial.scenes ^= true);
+    l.toggle(tr("Desktop icons toggle"), tr("Hide or restore desktop icons cleanly from the HUD or widget"), sp.desktop_icons, |c| c.spatial.desktop_icons ^= true);
+    l.toggle(tr("Zen mode"), tr("One-click distraction-free workspace with DND, clean desktop, and centered window"), sp.zen_mode, |c| c.spatial.zen_mode ^= true);
+    l.toggle(tr("Sleep display"), tr("Turn off the monitor immediately without locking or sleeping the PC"), sp.display_sleep, |c| c.spatial.display_sleep ^= true);
+    l.toggle(tr("Taskbar window superpowers"), tr("Show Pin, Cinema center, and Glass opacity in taskbar right-click menus"), sp.window_menu_tools, |c| c.spatial.window_menu_tools ^= true);
 }
 
 fn desktop_widgets(l: &mut List) {

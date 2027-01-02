@@ -3056,6 +3056,11 @@ impl App {
             What::Update if self.st.update.release.is_none() => self.look_for_update(),
             What::Weather => self.st.forecast = 0,
             What::Widget(Island::Wallpaper) => jobs::wallpapers(&self.link),
+            What::CommandDeck => {
+                self.st.desktop_icons = wins::desktop_icons_visible();
+                self.st.own_cpu = util::own_cpu_percent();
+                self.st.own_ram_bytes = util::memory_bytes();
+            }
             What::Widget(Island::Ai) => {
                 self.after(Tick::Limits, 0);
                 if self.st.cfg.ai.scan_apps {

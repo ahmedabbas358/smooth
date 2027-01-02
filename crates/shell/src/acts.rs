@@ -79,6 +79,20 @@ fn brings_nothing(a: &Act) -> bool {
             | Act::WidgetRefresh(_)
             | Act::RefreshAiApps
             | Act::RefreshOnline
+            | Act::WinPinTop(_)
+            | Act::WinOpacity(..)
+            | Act::WinSnap(..)
+            | Act::WinNextMonitor(_)
+            | Act::TileWindows(_)
+            | Act::UndoLayout
+            | Act::ApplyScene(_)
+            | Act::ToggleDesktopIcons
+            | Act::ToggleZenMode
+            | Act::TurnOffDisplay
+            | Act::SpatialSetAll(_)
+            | Act::ResetAllWindows
+            | Act::SystemBoost
+            | Act::SpatialSafeRestore
     )
 }
 
@@ -982,6 +996,219 @@ impl App {
                         self.say(&app.name, tr("Not installed on this PC"));
                     }
                 }
+            }
+            Act::WinPinTop(hwnd) => {
+                if hwnd != 0 && !self.run.hands_off {
+                    let on = wins::toggle_topmost(hwnd);
+                    self.say(tr("Pin on top"), if on { tr("Window pinned above other apps") } else { tr("Window unpinned") });
+                    self.dirty |= topic::VIEW | topic::APPS;
+                }
+            }
+            Act::WinOpacity(hwnd, pct) => {
+                if hwnd != 0 && !self.run.hands_off {
+                    let clamped = smooth_core::spatial::clamp_opacity_pct(pct);
+                    if wins::set_window_opacity(hwnd, clamped) {
+                        self.dirty |= topic::VIEW | topic::APPS;
+                    }
+                }
+            }
+            Act::WinSnap(hwnd, zone) => {
+                if hwnd != 0 && !self.run.hands_off {
+                    let mon = wins::monitor_of(hwnd);
+                    let mon = if mon != 0 { mon } else { at.monitor };
+                    if let Some(work) = wins::monitor_work_area(mon) {
+                        if let Some(snap) = wins::window_snapshot(hwnd) {
+                            self.st.layout_undo = vec![(hwnd, snap)];
+                        }
+                        let target = smooth_core::spatial::snap_rect(work, zone, self.st.cfg.spatial.gap);
+                        wins::place_window_rect(hwnd, target);
+                        wins::activate(hwnd);
+                        self.dirty |= topic::VIEW | topic::APPS;
+                    }
+                }
+            }
+            Act::WinNextMonitor(hwnd) => {
+                if hwnd != 0 && !self.run.hands_off {
+                    wins::next_screen(hwnd, true);
+                    self.dirty |= topic::VIEW | topic::APPS;
+                }
+            }
+            Act::TileWindows(layout) => {
+                if !self.run.hands_off {
+                    let mon = if at.monitor != 0 { at.monitor } else { self.st.monitor };
+                    if let Some(work) = wins::monitor_work_area(mon) {
+                        let mut targets: Vec<isize> = self.st.wins.iter().filter(|w| !w.minimized && w.monitor == mon && !self.is_own_window(w.hwnd)).map(|w| w.hwnd).collect();
+                        if let Some(pos) = targets.iter().position(|&h| h == self.st.active) {
+                            let active_h = targets.remove(pos);
+                            targets.insert(0, active_h);
+                        }
+                        if !targets.is_empty() {
+                            let mut undo = Vec::with_capacity(targets.len());
+                            for &h in &targets {
+                                if let Some(snap) = wins::window_snapshot(h) {
+                                    undo.push((h, snap));
+                                }
+                            }
+                            self.st.layout_undo = undo;
+                            let rects = smooth_core::spatial::tile_rects(work, targets.len(), layout, self.st.cfg.spatial.gap, self.st.rtl);
+                            for (h, slot) in targets.into_iter().zip(rects) {
+                                match slot {
+                                    Some(r) => {
+                                        wins::place_window_rect(h, r);
+                                    }
+                                    None => wins::minimize(h),
+                                }
+                            }
+                            self.say(tr("Spatial window tiling"), tr(layout.label()));
+                            self.dirty |= topic::VIEW | topic::APPS;
+                        }
+                    }
+                }
+            }
+            Act::UndoLayout => {
+                if !self.run.hands_off {
+                    let snaps = std::mem::take(&mut self.st.layout_undo);
+                    if !snaps.is_empty() {
+                        for (h, snap) in snaps {
+                            wins::restore_window_snapshot(h, snap);
+                        }
+                        self.say(tr("Undo layout"), tr("Previous window layout restored"));
+                        self.dirty |= topic::VIEW | topic::APPS;
+                    }
+                }
+            }
+            Act::ApplyScene(scene) => {
+                use smooth_core::spatial::{TileLayout, WorkspaceScene};
+                let preset = scene.widget_preset();
+                let (want_quiet, want_icons, want_awake, want_zen) = match scene {
+                    WorkspaceScene::Coding => (false, true, false, false),
+                    WorkspaceScene::Focus => (true, false, true, true),
+                    WorkspaceScene::Cinema => (true, false, true, false),
+                    WorkspaceScene::Presentation => (true, false, true, false),
+                    WorkspaceScene::Balanced => (false, true, false, false),
+                };
+                self.set(|c| {
+                    c.widgets.apply_preset(preset);
+                    c.alerts.do_not_disturb = want_quiet;
+                });
+                self.st.zen_mode = want_zen;
+                self.st.active_scene = Some(scene);
+                if !self.run.hands_off {
+                    self.st.desktop_icons = wins::set_desktop_icons_visible(want_icons);
+                    smooth_platform::power::keep_awake(want_awake);
+                    if scene == WorkspaceScene::Coding && self.st.cfg.spatial.tiling {
+                        self.act(Act::TileWindows(TileLayout::MasterStack), at);
+                    } else if scene == WorkspaceScene::Focus && self.st.cfg.spatial.tiling {
+                        self.act(Act::TileWindows(TileLayout::FocusStage), at);
+                    }
+                }
+                self.say(tr(scene.label()), tr(scene.subtitle()));
+                self.dirty |= topic::ALL;
+            }
+            Act::ToggleDesktopIcons => {
+                if !self.run.hands_off {
+                    let shown = wins::toggle_desktop_icons();
+                    self.st.desktop_icons = shown;
+                    self.say(tr("Desktop icons"), if shown { tr("Desktop icons shown") } else { tr("Desktop icons hidden") });
+                    self.dirty |= topic::VIEW;
+                }
+            }
+            Act::ToggleZenMode => {
+                let next = !self.st.zen_mode;
+                self.st.zen_mode = next;
+                if next {
+                    self.st.active_scene = Some(smooth_core::spatial::WorkspaceScene::Focus);
+                    self.set(|c| {
+                        c.widgets.apply_preset(smooth_core::widgets::WidgetPreset::Minimal);
+                        c.alerts.do_not_disturb = true;
+                    });
+                    if !self.run.hands_off {
+                        self.st.desktop_icons = wins::set_desktop_icons_visible(false);
+                        smooth_platform::power::keep_awake(true);
+                        if self.st.cfg.spatial.tiling {
+                            self.act(Act::TileWindows(smooth_core::spatial::TileLayout::FocusStage), at);
+                        }
+                    }
+                    self.say(tr("Zen focus"), tr("Distractions hidden for deep focus"));
+                } else {
+                    self.st.active_scene = Some(smooth_core::spatial::WorkspaceScene::Balanced);
+                    self.set(|c| {
+                        c.widgets.apply_preset(smooth_core::widgets::WidgetPreset::WindowsPro);
+                        c.alerts.do_not_disturb = false;
+                    });
+                    if !self.run.hands_off {
+                        self.st.desktop_icons = wins::set_desktop_icons_visible(true);
+                        smooth_platform::power::keep_awake(false);
+                    }
+                    self.say(tr("Zen focus"), tr("Normal desktop restored"));
+                }
+                self.dirty |= topic::ALL;
+            }
+            Act::TurnOffDisplay => {
+                if !self.run.hands_off {
+                    self.close(false);
+                    wins::turn_off_display();
+                }
+            }
+            Act::SpatialSetAll(on) => {
+                self.set(|c| c.spatial.set_all_features(on));
+                self.say(tr("Control Deck 2050"), if on { tr("All 2050 features enabled") } else { tr("All 2050 features paused") });
+                self.dirty |= topic::ALL;
+            }
+            Act::ResetAllWindows => {
+                if !self.run.hands_off {
+                    let hwnds: Vec<isize> = self.st.wins.iter().filter(|w| !self.is_own_window(w.hwnd)).map(|w| w.hwnd).collect();
+                    for h in hwnds {
+                        wins::unpin_topmost(h);
+                        wins::set_window_opacity(h, 100);
+                    }
+                    let snaps = std::mem::take(&mut self.st.layout_undo);
+                    for (h, snap) in snaps {
+                        wins::restore_window_snapshot(h, snap);
+                    }
+                    self.say(tr("Reset all windows"), tr("All windows restored to normal state"));
+                    self.dirty |= topic::VIEW | topic::APPS;
+                }
+            }
+            Act::SystemBoost => {
+                self.trim_memory_now(false);
+                let hosts: Vec<(Rect, String, bool)> = self.widgets.iter().map(|w| (w.safe_area(&self.st), w.monitor_key.clone(), w.is_primary)).collect();
+                let known: Vec<String> = hosts.iter().map(|(_, k, _)| k.clone()).collect();
+                if !hosts.is_empty() && self.st.cfg.widgets.enabled {
+                    self.set(|c| {
+                        let refs: Vec<&str> = known.iter().map(String::as_str).collect();
+                        for (area, key, is_primary) in &hosts {
+                            c.widgets.arrange_in(*area, key, *is_primary, &refs);
+                        }
+                    });
+                }
+                self.st.own_cpu = util::own_cpu_percent();
+                self.st.own_ram_bytes = util::memory_bytes();
+                self.say(tr("System boost"), tr("RAM trimmed and desktop optimized"));
+                self.dirty |= topic::ALL;
+            }
+            Act::SpatialSafeRestore => {
+                self.st.zen_mode = false;
+                self.st.active_scene = Some(smooth_core::spatial::WorkspaceScene::Balanced);
+                self.set(|c| {
+                    c.alerts.do_not_disturb = false;
+                    c.widgets.apply_preset(smooth_core::widgets::WidgetPreset::WindowsPro);
+                });
+                if !self.run.hands_off {
+                    self.st.desktop_icons = wins::set_desktop_icons_visible(true);
+                    smooth_platform::power::keep_awake(false);
+                    let hwnds: Vec<isize> = self.st.wins.iter().filter(|w| !self.is_own_window(w.hwnd)).map(|w| w.hwnd).collect();
+                    for h in hwnds {
+                        wins::unpin_topmost(h);
+                        wins::set_window_opacity(h, 100);
+                    }
+                    let snaps = std::mem::take(&mut self.st.layout_undo);
+                    for (h, snap) in snaps {
+                        wins::restore_window_snapshot(h, snap);
+                    }
+                }
+                self.say(tr("Safe restore all"), tr("Normal desktop restored"));
+                self.dirty |= topic::ALL;
             }
             Act::Quit => self.quit(),
             Act::RestartExplorer => util::thread("explorer", || {

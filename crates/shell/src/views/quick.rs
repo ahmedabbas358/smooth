@@ -164,6 +164,7 @@ pub fn tile(t: Tile) -> (char, &'static str) {
         Tile::LowRam => (g::LEAF, tr("Low-memory")),
         Tile::WebLinks => (g::GLOBE, tr("Web links")),
         Tile::Widgets => (g::ISLANDS, tr("Desktop widgets")),
+        Tile::CommandDeck => (g::BOLT, tr("Control Deck")),
         Tile::Online => (g::GLOBE, tr("Online mode")),
     }
 }
@@ -184,6 +185,7 @@ fn page(t: Tile) -> Act {
         Tile::Accessibility => "ms-settings:easeofaccess",
         Tile::TrimRam | Tile::LowRam | Tile::WebLinks => return Act::Open(What::Settings(Page::Privacy)),
         Tile::Widgets => return Act::Open(What::Settings(Page::Widgets)),
+        Tile::CommandDeck => return Act::Open(What::Settings(Page::Spatial)),
         Tile::Online => return Act::Open(What::Settings(Page::Feeds)),
         _ => return Act::Open(What::Settings(Page::Quick)),
     };
@@ -443,6 +445,7 @@ fn small_tile(ui: &mut Ui, r: Rect, t: Tile) {
         Tile::LowRam => (Some(st.cfg.privacy.low_ram), Act::Set(Rc::new(|c| c.privacy.low_ram ^= true))),
         Tile::WebLinks => (Some(st.cfg.privacy.allow_web_links), Act::Set(Rc::new(|c| c.privacy.allow_web_links ^= true))),
         Tile::Widgets => (Some(st.cfg.widgets.enabled), Act::Set(Rc::new(|c| c.widgets.enabled ^= true))),
+        Tile::CommandDeck => (Some(st.cfg.spatial.enabled), Act::Open(What::CommandDeck)),
         Tile::Online => (Some(st.cfg.online.enabled), Act::Set(Rc::new(|c| c.online.enabled ^= true))),
         _ => return,
     };

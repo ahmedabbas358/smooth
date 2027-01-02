@@ -27,6 +27,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+/// Saved `(left, top, right, bottom, is_maximized)` snapshot for reversible spatial tiling undo.
+pub type WindowSnap = (i32, i32, i32, i32, bool);
+
 /// Something that can be shown in a piece of glass.
 #[derive(Clone, Debug, PartialEq)]
 pub enum What {
@@ -59,6 +62,8 @@ pub enum What {
     Note,
     /// A persistent widget card placed on the desktop (by widget id).
     DeskWidget(String),
+    /// Futuristic 2050 Desktop Control Deck HUD.
+    CommandDeck,
     Settings(Page),
     Welcome(u8),
 }
@@ -141,6 +146,8 @@ pub enum Page {
     Islands,
     /// Persistent desktop widgets and workspace presets.
     Widgets,
+    /// 2050 Spatial Desktop Control Deck individual & collective controls.
+    Spatial,
     /// Their icons on the bar, their windows and the switching between them.
     Apps,
     Home,
@@ -154,12 +161,13 @@ pub enum Page {
     About,
 }
 impl Page {
-    pub const ALL: [Page; 15] = [
+    pub const ALL: [Page; 16] = [
         Page::General,
         Page::Look,
         Page::Bar,
         Page::Islands,
         Page::Widgets,
+        Page::Spatial,
         Page::Apps,
         Page::Home,
         Page::Quick,
@@ -440,6 +448,22 @@ pub enum Act {
     RefreshAiApps,
     RefreshOnline,
     LaunchAi(String),
+    /// Futuristic 2050 spatial desktop & window controls.
+    WinPinTop(isize),
+    WinOpacity(isize, u8),
+    WinSnap(isize, smooth_core::spatial::SnapZone),
+    WinNextMonitor(isize),
+    TileWindows(smooth_core::spatial::TileLayout),
+    UndoLayout,
+    ApplyScene(smooth_core::spatial::WorkspaceScene),
+    ToggleDesktopIcons,
+    ToggleZenMode,
+    TurnOffDisplay,
+    /// Collective controls for the entire 2050 Spatial Control Deck suite.
+    SpatialSetAll(bool),
+    ResetAllWindows,
+    SystemBoost,
+    SpatialSafeRestore,
     Quit,
     RestartExplorer,
 }
@@ -779,6 +803,14 @@ pub struct State {
     pub ai_apps: Vec<smooth_core::ai_apps::AiApp>,
     /// Currently hovered persistent desktop widget ID (reveals header controls and Minimal glass).
     pub widget_hover: Option<String>,
+    /// Active 2050 workspace scene, if one was applied.
+    pub active_scene: Option<smooth_core::spatial::WorkspaceScene>,
+    /// Whether Zen Focus Mode is active.
+    pub zen_mode: bool,
+    /// Cached Windows desktop icons visibility (`SysListView32`).
+    pub desktop_icons: bool,
+    /// Saved window geometry snapshots for 1-click Undo Layout.
+    pub layout_undo: Vec<(isize, WindowSnap)>,
     /// Live online hub feeds (RSS headlines, status pings, quotes, custom metrics).
     pub online: smooth_core::online::OnlineData,
     /// Smooth's own live resource telemetry for the <= 5% CPU/RAM budget indicator.
@@ -988,6 +1020,10 @@ impl State {
             found: Default::default(),
             ai_apps: vec![],
             widget_hover: None,
+            active_scene: None,
+            zen_mode: false,
+            desktop_icons: true,
+            layout_undo: vec![],
             online: Default::default(),
             own_cpu: 0.0,
             own_ram_bytes: os::util::memory_bytes(),

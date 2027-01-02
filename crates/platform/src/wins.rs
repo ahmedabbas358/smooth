@@ -790,6 +790,191 @@ pub fn desktop_pin(h: isize, on_top: bool) {
     }
 }
 
+const SMOOTH_LAYERED: PCWSTR = w!("SmoothLayered");
+
+/// Toggles `WS_EX_TOPMOST` on any regular application window without stealing focus.
+/// Returns the new topmost state.
+pub fn toggle_topmost(h: isize) -> bool {
+    if h == 0 || !exists(h) {
+        return false;
+    }
+    let want = !is_topmost(h);
+    let after = if want { HWND_TOPMOST } else { HWND_NOTOPMOST };
+    unsafe {
+        let _ = SetWindowPos(hwnd(h), Some(after), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+    is_topmost(h)
+}
+
+/// Removes `WS_EX_TOPMOST` from `h` if it is currently pinned on top.
+pub fn unpin_topmost(h: isize) {
+    if h != 0 && exists(h) && is_topmost(h) {
+        unsafe {
+            let _ = SetWindowPos(hwnd(h), Some(HWND_NOTOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
+    }
+}
+
+/// Reads a window's effective opacity percentage (`35..=100`), returning `100` for normal opaque windows.
+pub fn window_opacity(h: isize) -> u8 {
+    if h == 0 || !exists(h) {
+        return 100;
+    }
+    unsafe {
+        let hw = hwnd(h);
+        let ex = WINDOW_EX_STYLE(GetWindowLongW(hw, GWL_EXSTYLE) as u32);
+        if !ex.contains(WS_EX_LAYERED) {
+            return 100;
+        }
+        let mut alpha = 255u8;
+        let mut flags = LAYERED_WINDOW_ATTRIBUTES_FLAGS(0);
+        if GetLayeredWindowAttributes(hw, None, Some(&mut alpha), Some(&mut flags)).is_ok() && flags.contains(LWA_ALPHA) {
+            ((alpha as f32 / 255.0) * 100.0).round().clamp(35.0, 100.0) as u8
+        } else {
+            100
+        }
+    }
+}
+
+/// Sets a window's opacity percentage (`35..=100`) using `WS_EX_LAYERED` + `LWA_ALPHA`.
+/// At `100%`, removes `WS_EX_LAYERED` cleanly if Smooth added it.
+pub fn set_window_opacity(h: isize, pct: u8) -> bool {
+    if h == 0 || !exists(h) {
+        return false;
+    }
+    let clamped = smooth_core::spatial::clamp_opacity_pct(pct);
+    let alpha = smooth_core::spatial::opacity_to_alpha(clamped);
+    unsafe {
+        let hw = hwnd(h);
+        let ex = WINDOW_EX_STYLE(GetWindowLongW(hw, GWL_EXSTYLE) as u32);
+        if clamped >= 100 {
+            if ex.contains(WS_EX_LAYERED) {
+                let _ = SetLayeredWindowAttributes(hw, COLORREF(0), 255, LWA_ALPHA);
+                if !GetPropW(hw, SMOOTH_LAYERED).is_invalid() {
+                    let _ = RemovePropW(hw, SMOOTH_LAYERED);
+                    SetWindowLongW(hw, GWL_EXSTYLE, (ex.0 & !WS_EX_LAYERED.0) as i32);
+                }
+            }
+            return true;
+        }
+        if !ex.contains(WS_EX_LAYERED) {
+            let _ = SetPropW(hw, SMOOTH_LAYERED, Some(HANDLE(1 as _)));
+            SetWindowLongW(hw, GWL_EXSTYLE, (ex.0 | WS_EX_LAYERED.0) as i32);
+        }
+        SetLayeredWindowAttributes(hw, COLORREF(0), alpha, LWA_ALPHA).is_ok()
+    }
+}
+
+/// Returns the monitor's usable work area (`rcWork`, excluding taskbar/reserved strips) in physical pixels.
+pub fn monitor_work_area(monitor: isize) -> Option<Rect> {
+    if monitor == 0 {
+        return None;
+    }
+    unsafe {
+        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if !GetMonitorInfoW(HMONITOR(monitor as _), &mut info).as_bool() {
+            return None;
+        }
+        let r = info.rcWork;
+        Some(rect(r.left as f32, r.top as f32, (r.right - r.left).max(1) as f32, (r.bottom - r.top).max(1) as f32))
+    }
+}
+
+/// Captures a window's `(left, top, right, bottom, is_maximized)` snapshot for reversible tiling undo.
+pub fn window_snapshot(h: isize) -> Option<(i32, i32, i32, i32, bool)> {
+    if h == 0 || !exists(h) {
+        return None;
+    }
+    unsafe {
+        let hw = hwnd(h);
+        let mut r = RECT::default();
+        GetWindowRect(hw, &mut r).ok()?;
+        let zoomed = IsZoomed(hw).as_bool();
+        Some((r.left, r.top, r.right, r.bottom, zoomed))
+    }
+}
+
+/// Moves and resizes a window to `target` (physical pixels), compensating for Windows 11 invisible DWM borders
+/// so tiled windows align cleanly with exact gaps.
+pub fn place_window_rect(h: isize, target: Rect) -> bool {
+    if h == 0 || !exists(h) {
+        return false;
+    }
+    unsafe {
+        let hw = hwnd(h);
+        if IsIconic(hw).as_bool() || IsZoomed(hw).as_bool() {
+            let _ = ShowWindow(hw, SW_RESTORE);
+        }
+        let mut wr = RECT::default();
+        let mut fr = RECT::default();
+        let (bl, bt, br, bb) = if GetWindowRect(hw, &mut wr).is_ok() && DwmGetWindowAttribute(hw, DWMWA_EXTENDED_FRAME_BOUNDS, &mut fr as *mut _ as _, size_of::<RECT>() as u32).is_ok() {
+            ((fr.left - wr.left).max(0), (fr.top - wr.top).max(0), (wr.right - fr.right).max(0), (wr.bottom - fr.bottom).max(0))
+        } else {
+            (0, 0, 0, 0)
+        };
+        let x = target.x.round() as i32 - bl;
+        let y = target.y.round() as i32 - bt;
+        let w = (target.w.round() as i32 + bl + br).max(160);
+        let h_px = (target.h.round() as i32 + bt + bb).max(120);
+        SetWindowPos(hw, None, x, y, w, h_px, SWP_NOZORDER | SWP_NOACTIVATE).is_ok()
+    }
+}
+
+/// Restores a window to a previously captured `(left, top, right, bottom, is_maximized)` snapshot.
+pub fn restore_window_snapshot(h: isize, snap: (i32, i32, i32, i32, bool)) {
+    if h == 0 || !exists(h) {
+        return;
+    }
+    let (l, t, r, b, zoomed) = snap;
+    unsafe {
+        let hw = hwnd(h);
+        if IsIconic(hw).as_bool() {
+            let _ = ShowWindow(hw, SW_RESTORE);
+        }
+        let _ = SetWindowPos(hw, None, l, t, (r - l).max(160), (b - t).max(120), SWP_NOZORDER | SWP_NOACTIVATE);
+        if zoomed {
+            let _ = ShowWindow(hw, SW_MAXIMIZE);
+        }
+    }
+}
+
+/// Finds the Windows desktop icon list view (`SysListView32` inside `SHELLDLL_DefView`).
+fn desktop_icons_hwnd() -> Option<HWND> {
+    let host = desktop_host()?;
+    unsafe {
+        let view = FindWindowExW(Some(host), None, w!("SHELLDLL_DefView"), None).ok().filter(|h| !h.is_invalid())?;
+        FindWindowExW(Some(view), None, w!("SysListView32"), None).ok().filter(|h| !h.is_invalid())
+    }
+}
+
+/// Whether Windows desktop icons (`SysListView32`) are currently visible.
+pub fn desktop_icons_visible() -> bool {
+    desktop_icons_hwnd().is_none_or(|h| unsafe { IsWindowVisible(h).as_bool() })
+}
+
+/// Shows or hides Windows desktop icons cleanly without restarting Explorer. Returns the new visibility state.
+pub fn set_desktop_icons_visible(show: bool) -> bool {
+    if let Some(h) = desktop_icons_hwnd() {
+        unsafe {
+            let _ = ShowWindow(h, if show { SW_SHOW } else { SW_HIDE });
+        }
+    }
+    desktop_icons_visible()
+}
+
+/// Toggles Windows desktop icons visibility and returns the new state (`true` = visible).
+pub fn toggle_desktop_icons() -> bool {
+    let next = !desktop_icons_visible();
+    set_desktop_icons_visible(next)
+}
+
+/// Turns off attached displays immediately (monitors enter low-power sleep while the PC keeps running).
+pub fn turn_off_display() {
+    unsafe {
+        let _ = PostMessageW(Some(HWND_BROADCAST), WM_SYSCOMMAND, WPARAM(SC_MONITORPOWER as usize), LPARAM(2));
+    }
+}
+
 /// The monitors filled with the picture of a smaller game. Lossless Scaling shows it in a window like those of the overlays that
 /// `fullscreen` leaves out, and nothing but the name of the program tells them apart.
 /// Walks only the topmost HWND band (typically < 10 windows) instead of enumerating every window on the system.
